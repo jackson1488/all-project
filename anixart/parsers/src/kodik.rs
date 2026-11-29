@@ -285,6 +285,14 @@ pub async fn resolve(client: &reqwest::Client, embed_url: &str) -> Result<Parsed
             qualities.insert(k, decoded);
         }
     }
+
+    // Проверка: не должно быть пустых качеств
+    if qualities.is_empty() {
+        return Err(ParserError::NoQualitiesFound(
+            "Kodik: не удалось декодировать ни одной ссылки".into(),
+        ));
+    }
+
     let mut parsed = ParsedVideo::new(VideoSource::Kodik);
     parsed.qualities = qualities;
     parsed.headers.insert("Referer".into(), embed_url.into());

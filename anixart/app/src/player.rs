@@ -236,7 +236,16 @@ fn socket_path() -> PathBuf {
 pub fn mpv_arguments(video: &ParsedVideo, caption: &str, socket: &Path, resume: Option<f64>) -> Result<Vec<String>, String> {
     let url = video
         .best_url()
-        .ok_or_else(|| "Ни одной играбельной ссылки не найдено".to_owned())?;
+        .ok_or_else(|| {
+            let qualities = video.qualities.keys().fold(String::new(), |mut acc, q| {
+                if !acc.is_empty() {
+                    acc.push(", ");
+                }
+                acc.push_str(q);
+                acc
+            });
+            format!("Нет доступных качеств: {qualities}")
+        })?;
 
     let mut arguments = vec![
         "--force-window=immediate".to_owned(),
@@ -269,7 +278,14 @@ pub fn spawn_mpv(
     resume: Option<f64>,
 ) -> Result<Mpv, String> {
     let socket = socket_path();
+    eprintln!("[DEBUG] Socket path: {:?}", socket);
+    eprintln!("[DEBUG] Video qualities: {:?}", video.qualities);
+    eprintln!("[DEBUG] Best URL: {:?}", video.best_url());
+    eprintln!("[DEBUG] Headers: {:?}", video.headers);
+
     let arguments = mpv_arguments(video, caption, &socket, resume)?;
+
+    eprintln!("[DEBUG] MPV arguments: {:?}", arguments);
 
     let mut command = Command::new("mpv");
     command.args(&arguments);
@@ -278,6 +294,8 @@ pub fn spawn_mpv(
     let child = command
         .spawn()
         .map_err(|error| format!("mpv не запустился: {error}"))?;
+
+    eprintln!("[DEBUG] MPV process started, PID: {}", child.id());
 
     Ok(Mpv { child, socket })
 }
@@ -298,7 +316,9 @@ pub async fn ipc(
     socket: PathBuf,
     command: Vec<String>,
 ) -> Result<Option<serde_json::Value>, String> {
+    eprintln!("[DEBUG] IPC called for command: {:?}", command);
     let mut values = ipc_multi(socket, vec![command]).await?;
+    eprintln!("[DEBUG] IPC result: {:?}", values);
     Ok(values.pop().flatten())
 }
 
@@ -317,7 +337,10 @@ async fn ipc_multi(
 
     let mut request = String::new();
     for command in &commands {
-        request.push_str(&encode_command(command)?);
+        let encoded = encode_command(command)?;
+        eprintln!("[DEBUG] Sending command: {:?}", command);
+        eprintln!("[DEBUG] Encoded command: {:?}", encoded);
+        request.push_str(&encoded);
         request.push('\n');
     }
 
@@ -325,6 +348,7 @@ async fn ipc_multi(
         .write_all(request.as_bytes())
         .await
         .map_err(|error| format!("команда не дошла до mpv: {error}"))?;
+    eprintln!("[DEBUG] Command sent, shutting down socket");
     let _ = stream.shutdown().await;
 
     // mpv закрывает соединение после ответа, но чтение всё равно ограничено:
@@ -385,8 +409,10 @@ fn encode_command(arguments: &[String]) -> Result<String, String> {
 /// и полоса должна быть пустой. Ошибка соединения закрывает плеер, если процесс
 /// умер (пользователь нажал «X» в окне mpv), и оставляет подсказку, если жив.
 pub fn apply_tick(player: &mut Player, reply: Result<Vec<Option<serde_json::Value>>, String>) {
+    eprintln!("[DEBUG] apply_tick called, alive: {}", player.alive());
     match reply {
         Err(error) => {
+            eprintln!("[DEBUG] Tick error: {}", error);
             if !player.alive() {
                 // Штатный конец просмотра: окно mpv закрыли снаружи.
                 player.mpv = None;
@@ -396,6 +422,7 @@ pub fn apply_tick(player: &mut Player, reply: Result<Vec<Option<serde_json::Valu
             }
         }
         Ok(values) => {
+            eprintln!("[DEBUG] Tick values: {:?}", values);
             let mut iter = values.into_iter();
             if let Some(Some(position)) = iter.next() {
                 player.position = position.as_f64().unwrap_or(player.position);

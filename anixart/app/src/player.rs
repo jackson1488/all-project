@@ -279,13 +279,26 @@ pub fn spawn_mpv(
 ) -> Result<Mpv, String> {
     let socket = socket_path();
     eprintln!("[DEBUG] Socket path: {:?}", socket);
+    eprintln!("[DEBUG] Video source: {:?}", video.source);
     eprintln!("[DEBUG] Video qualities: {:?}", video.qualities);
     eprintln!("[DEBUG] Best URL: {:?}", video.best_url());
     eprintln!("[DEBUG] Headers: {:?}", video.headers);
 
+    // Проверка перед запуском
+    if video.qualities.is_empty() {
+        return Err(format!(
+            "❌ Видео не найдено для источника {:?}. \
+             Проверьте, что страница {} возвращает ссылки на видео.",
+            video.source, caption
+        ));
+    }
+
     let arguments = mpv_arguments(video, caption, &socket, resume)?;
 
-    eprintln!("[DEBUG] MPV arguments: {:?}", arguments);
+    eprintln!("[DEBUG] MPV arguments ({} args):", arguments.len());
+    for (i, arg) in arguments.iter().enumerate() {
+        eprintln!("[DEBUG]   [{}] {}", i, arg);
+    }
 
     let mut command = Command::new("mpv");
     command.args(&arguments);
@@ -295,7 +308,7 @@ pub fn spawn_mpv(
         .spawn()
         .map_err(|error| format!("mpv не запустился: {error}"))?;
 
-    eprintln!("[DEBUG] MPV process started, PID: {}", child.id());
+    eprintln!("[DEBUG] ✅ MPV процесс запущен, PID: {}", child.id());
 
     Ok(Mpv { child, socket })
 }

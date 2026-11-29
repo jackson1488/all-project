@@ -1080,6 +1080,19 @@ impl App {
                 let voiceover = self.release.type_name().unwrap_or_default();
                 let source = self.release.source_name().unwrap_or_default();
 
+                // Проверка: вParsedVideo должны быть качества
+                if video.qualities.is_empty() {
+                    self.release.pending = None;
+                    self.error = Some(format!(
+                        "❌ Видео не найдено для '{}'. Проверьте страницу: {}",
+                        caption,
+                        self.release.episodes.get(pending.unwrap_or(0))
+                            .and_then(|e| e.url.as_ref())
+                            .unwrap_or("неизвестно")
+                    ));
+                    return Task::none();
+                }
+
                 // Плеер встроенный: `mpv` стартует с управляющим сокетом, и экран
                 // остаётся в окне клиента — с пилюлями качества, перемоткой и
                 // списком серий. Не заводится — откат на внешний запуск, как раньше.

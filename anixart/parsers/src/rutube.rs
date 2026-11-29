@@ -215,6 +215,13 @@ pub async fn resolve(client: &reqwest::Client, url: &str) -> Result<ParsedVideo,
 
     let qualities = parse_m3u8_variants(&m3u8_url, &m3u8_content)?;
 
+    // Проверка: не должно быть пустых качеств
+    if qualities.is_empty() {
+        return Err(ParserError::NoQualitiesFound(
+            "Rutube: M3U8 не содержит ни одного потока".into(),
+        ));
+    }
+
     let mut parsed = ParsedVideo::new(VideoSource::Rutube);
     parsed.qualities = qualities;
     parsed.headers.insert("Referer".into(), "https://rutube.ru/".into());

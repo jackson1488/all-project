@@ -273,6 +273,13 @@ pub async fn resolve(client: &reqwest::Client, url: &str) -> Result<ParsedVideo,
 
     let qualities = parse_video_get_response(&get_resp)?;
 
+    // Проверка: не должно быть пустых качеств
+    if qualities.is_empty() {
+        return Err(ParserError::NoQualitiesFound(
+            "VK: не удалось извлечь ссылки на видео".into(),
+        ));
+    }
+
     let mut parsed = ParsedVideo::new(VideoSource::Vk);
     parsed.qualities = qualities;
     parsed.headers.insert("Referer".into(), "https://vk.com/".into());

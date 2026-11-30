@@ -242,6 +242,10 @@ pub enum Message {
     PlayerSeekTo(f64),
     /// Переключить выплывающее меню сверху (качество / серии).
     PlayerToggleMenu,
+    /// Переключить полноэкранный режим плеера.
+    PlayerToggleFullscreen,
+    /// Стоп (остановить воспроизведение и вернуться к сериям).
+    PlayerStop,
     /// Пилюля качества: тот же поток, другая ссылка, та же секунда.
     PlayerQuality(String),
     /// «Предыдущая серия» и «Следующая серия» — в порядке видимого списка.
@@ -302,6 +306,7 @@ pub struct App {
     /// дерева экрана и не пересоздается на каждый пересчёт layout — это и есть
     /// лечение мерцания, описанное в [`crate::widgets::sized_body`].
     pub window_width: f32,
+    pub window_id: Option<iced::window::Id>,
 }
 
 /// Полка «Главной» → её сообщение: пилюля, которая запросила ответ, едет вместе с
@@ -1130,9 +1135,10 @@ impl App {
             }
 
             // ── Встроенный плеер ───────────────────────────────────────────
-            Message::WindowResized(_window, size) => {
+            Message::WindowResized(window, size) => {
                 // Единственное окно клиента — любое его изменение и есть размер
                 // тела: фильтр по id здесь только потерял бы первый кадр после старта.
+                self.window_id = Some(window);
                 self.window_width = size.width;
                 Task::none()
             }
@@ -1202,6 +1208,37 @@ impl App {
                 self.player.menu_open = !self.player.menu_open;
                 Task::none()
             }
+            Message::PlayerToggleFullscreen => {
+                let next = !self.player.fullscreen;
+                self.player.fullscreen = next;
+                if let Some(embed) = &self.player.embed {
+                    let _ = embed.set_fullscreen(next);
+                }
+                let mode = if next {
+                    iced::window::Mode::Fullscreen
+                } else {
+                    iced::window::Mode::Windowed
+                };
+                if let Some(id) = self.window_id {
+                    iced::window::change_mode(id, mode)
+                } else {
+                    iced::window::get_latest()
+                        .and_then(move |id| iced::window::change_mode(id, mode))
+                }
+            }
+            Message::PlayerStop => {
+                let was_fs = self.player.fullscreen;
+                self.player.stop();
+                if self.screen == Screen::Player {
+                    self.pop_screen();
+                }
+                if was_fs {
+                    if let Some(id) = self.window_id {
+                        return iced::window::change_mode(id, iced::window::Mode::Windowed);
+                    }
+                }
+                Task::none()
+            }
             Message::PlayerQuality(quality) => {
                 let Some(full_video) = self.player.video.clone() else {
                     return Task::none();
@@ -1238,11 +1275,15 @@ impl App {
             Message::PlayerPrevious => self.step_episode(false),
             Message::PlayerNext => self.step_episode(true),
             Message::PlayerBack => {
-                // Окно `mpv` закрывается вместе с экраном: сокет больше не нужен,
-                // а список серий остаётся на месте — «Назад к сериям» ведёт туда.
+                let was_fs = self.player.fullscreen;
                 self.player.stop();
                 if self.screen == Screen::Player {
                     self.pop_screen();
+                }
+                if was_fs {
+                    if let Some(id) = self.window_id {
+                        return iced::window::change_mode(id, iced::window::Mode::Windowed);
+                    }
                 }
                 Task::none()
             }

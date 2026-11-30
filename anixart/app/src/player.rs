@@ -62,8 +62,8 @@ pub const EMBED_TICK_INTERVAL: Duration = Duration::from_millis(33);
 /// Шаг перемотки кнопками «−5 с» / «+5 с».
 pub const SEEK_STEP: f64 = 5.0;
 
-/// Шаг «Пропустить опенинг»: типичная опенинг‑вставка в тайтлах — 85 секунд.
-pub const SKIP_INTRO: f64 = 85.0;
+/// Шаг «Пропустить опенинг»: ровно 90 секунд.
+pub const SKIP_INTRO: f64 = 90.0;
 
 /// Порядок качеств от 360p до 1080p (и выше).
 const QUALITY_ORDER: [&str; 8] =
@@ -98,6 +98,10 @@ pub struct Player {
     pub embed: Option<EmbeddedMpv>,
     /// Последний кадр видео (RGBA) для `iced::widget::image`.
     pub frame: Option<image::Handle>,
+    /// Номер последнего принятого кадра, чтобы не клонировать `Handle` впустую.
+    pub last_frame_seq: u64,
+    /// Полноэкранный режим плеера (`false` — мини-режим со списком серий сбоку).
+    pub fullscreen: bool,
     /// Внешний процесс и IPC-сокет (резервный вариант, если `libmpv` недоступна).
     pub mpv: Option<Mpv>,
     /// Разрешённое видео текущей серии — из него читаются пилюли качества.
@@ -165,6 +169,7 @@ impl Player {
         }
         self.embed = None;
         self.frame = None;
+        self.last_frame_seq = 0;
 
         let chosen_quality = selected_quality
             .filter(|q| video.qualities.contains_key(q))
@@ -194,6 +199,9 @@ impl Player {
 
         match EmbeddedMpv::start(play_url, headers, resume) {
             Ok(embed) => {
+                if self.fullscreen {
+                    let _ = embed.set_fullscreen(true);
+                }
                 self.embed = Some(embed);
             }
             Err(_) => {
@@ -230,13 +238,17 @@ impl Player {
             return;
         };
         let snap = embed.snapshot();
-        if let Some(handle) = snap.handle {
-            self.frame = Some(handle);
+        if snap.frame_seq != self.last_frame_seq {
+            if let Some(handle) = snap.handle {
+                self.frame = Some(handle);
+                self.last_frame_seq = snap.frame_seq;
+            }
         }
         self.position = snap.position;
         self.duration = snap.duration;
         self.paused = snap.paused;
         if let Some(err) = snap.error {
+            self.last_frame_seq = 0;
             self.last_error = Some(err);
         }
         if !snap.alive {
@@ -310,6 +322,7 @@ impl Player {
     pub fn stop(&mut self) {
         self.embed = None;
         self.frame = None;
+        self.last_frame_seq = 0;
         if let Some(mpv) = self.mpv.take() {
             if let Some(error) = mpv.shutdown() {
                 self.last_error = Some(error);
@@ -318,6 +331,7 @@ impl Player {
         self.video = None;
         self.current_quality = None;
         self.menu_open = false;
+        self.fullscreen = false;
         self.episode = None;
         self.paused = false;
         self.position = 0.0;
@@ -667,6 +681,15 @@ pub fn view<'a>(
                 player.menu_open,
                 Message::PlayerToggleMenu,
             ),
+            widgets::toggle_pill(
+                if player.fullscreen {
+                    "🗗".to_owned()
+                } else {
+                    "⛶".to_owned()
+                },
+                player.fullscreen,
+                Message::PlayerToggleFullscreen,
+            ),
         ]
         .spacing(10)
         .align_y(alignment::Vertical::Center),
@@ -728,7 +751,18 @@ pub fn view<'a>(
             })
             .into()
     };
-    root = root.push(video_area);
+    let content_area: Element<'a, Message> = if !player.fullscreen && !releases.episodes.is_empty() {
+        row![
+            container(video_area).width(Length::Fill).height(Length::Fill),
+            side_episodes(player, releases),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    } else {
+        video_area
+    };
+    root = root.push(content_area);
 
     let duration = if player.duration > 0.0 {
         player.duration as f32
@@ -745,22 +779,41 @@ pub fn view<'a>(
         .step(1.0_f32)
         .width(Length::Fill),
         widgets::muted(time_label(player.duration)),
+        widgets::action("⏭ Опенинг +90с", Some(Message::PlayerSeek(SKIP_INTRO))),
     ]
     .spacing(10)
     .align_y(alignment::Vertical::Center);
 
     let controls_row = row![
+        row![
+            widgets::action("↺ 5с", Some(Message::PlayerSeek(-SEEK_STEP))),
+            widgets::action("5с ↻", Some(Message::PlayerSeek(SEEK_STEP))),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center),
         horizontal_space(),
-        widgets::action("Пред.", Some(Message::PlayerPrevious)),
-        widgets::action("−5 с", Some(Message::PlayerSeek(-SEEK_STEP))),
+        row![
+            widgets::action("⏮", Some(Message::PlayerPrevious)),
+            widgets::toggle_pill(
+                if player.paused { "▶" } else { "⏸" }.to_owned(),
+                !player.paused,
+                Message::PlayerPauseToggle,
+            ),
+            widgets::action("⏹", Some(Message::PlayerStop)),
+            widgets::action("⏭", Some(Message::PlayerNext)),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center),
+        horizontal_space(),
         widgets::toggle_pill(
-            if player.paused { "▶" } else { "⏸" }.to_owned(),
-            !player.paused,
-            Message::PlayerPauseToggle,
+            if player.fullscreen {
+                "🗗 Окно".to_owned()
+            } else {
+                "⛶ Полный".to_owned()
+            },
+            player.fullscreen,
+            Message::PlayerToggleFullscreen,
         ),
-        widgets::action("+5 с", Some(Message::PlayerSeek(SEEK_STEP))),
-        widgets::action("След.", Some(Message::PlayerNext)),
-        horizontal_space(),
     ]
     .spacing(10)
     .align_y(alignment::Vertical::Center);
@@ -774,6 +827,66 @@ pub fn view<'a>(
         });
 
     root.push(bottom_bar).into()
+}
+
+/// Боковая панель серий справа в компактном режиме.
+fn side_episodes<'a>(player: &'a Player, releases: &'a ReleaseView) -> Element<'a, Message> {
+    let waiting = releases.pending.is_some();
+    let list = releases
+        .ordered_episodes()
+        .into_iter()
+        .fold(Column::new().spacing(6), |col, index| {
+            let ep = &releases.episodes[index];
+            let current = player.episode == Some(index);
+            let num = if ep.position > 0 {
+                ep.position
+            } else {
+                (index + 1) as i32
+            };
+            let title = ep
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{num}. {s}"))
+                .unwrap_or_else(|| format!("Серия {num}"));
+            let pill = button(widgets::button_label(title, 13))
+                .width(Length::Fill)
+                .padding([8, 12])
+                .style(if current {
+                    theme::styles::pill_active
+                } else {
+                    theme::styles::pill
+                });
+            let pill = if !waiting && !current {
+                pill.on_press(Message::PlayEpisode(index))
+            } else {
+                pill
+            };
+            col.push(pill)
+        });
+
+    container(
+        column![
+            text(format!("Серии · {}", releases.episodes.len()))
+                .size(14)
+                .color(theme::TEXT_MUTED),
+            scrollable(list)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().width(4).scroller_width(4),
+                ))
+                .height(Length::Fill),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(260.0))
+    .height(Length::Fill)
+    .padding(12)
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.10, 0.10, 0.12, 0.96))),
+        ..Default::default()
+    })
+    .into()
 }
 
 /// Выплывающее меню сверху: переключение качества (360p..1080p) и быстрый выбор серии.

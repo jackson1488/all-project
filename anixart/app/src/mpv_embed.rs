@@ -25,8 +25,10 @@ const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
 const MPV_RENDER_PARAM_SW_POINTER: c_int = 20;
 const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 
-const MAX_RENDER_WIDTH: i32 = 1280;
-const MAX_RENDER_HEIGHT: i32 = 720;
+const MINI_RENDER_WIDTH: i32 = 854;
+const MINI_RENDER_HEIGHT: i32 = 480;
+const FULL_RENDER_WIDTH: i32 = 1280;
+const FULL_RENDER_HEIGHT: i32 = 720;
 
 #[repr(C)]
 struct MpvRenderParam {
@@ -148,6 +150,7 @@ impl MpvApi {
 #[derive(Clone, Default)]
 pub struct FrameSnapshot {
     pub handle: Option<Handle>,
+    pub frame_seq: u64,
     pub position: f64,
     pub duration: f64,
     pub paused: bool,
@@ -159,7 +162,7 @@ enum EmbedCommand {
     Pause(bool),
     SeekRelative(f64),
     SeekAbsolute(f64),
-    LoadFile(String, Option<f64>),
+    SetFullscreen(bool),
     Quit,
 }
 
@@ -241,9 +244,9 @@ impl EmbeddedMpv {
             .map_err(|_| "Встроенный плеер уже закрыт".to_owned())
     }
 
-    pub fn load_file(&self, url: String, resume: Option<f64>) -> Result<(), String> {
+    pub fn set_fullscreen(&self, fullscreen: bool) -> Result<(), String> {
         self.tx
-            .send(EmbedCommand::LoadFile(url, resume))
+            .send(EmbedCommand::SetFullscreen(fullscreen))
             .map_err(|_| "Встроенный плеер уже закрыт".to_owned())
     }
 }
@@ -333,14 +336,14 @@ fn set_flag(api: &MpvApi, ctx: *mut c_void, name: &str, value: bool) {
     }
 }
 
-fn target_dimensions(api: &MpvApi, ctx: *mut c_void) -> (i32, i32) {
-    let vw = get_i64(api, ctx, "video-params/w").unwrap_or(1280) as i32;
-    let vh = get_i64(api, ctx, "video-params/h").unwrap_or(720) as i32;
+fn target_dimensions(api: &MpvApi, ctx: *mut c_void, max_w: i32, max_h: i32) -> (i32, i32) {
+    let vw = get_i64(api, ctx, "video-params/w").unwrap_or(max_w as i64) as i32;
+    let vh = get_i64(api, ctx, "video-params/h").unwrap_or(max_h as i64) as i32;
     if vw <= 0 || vh <= 0 {
-        return (MAX_RENDER_WIDTH, MAX_RENDER_HEIGHT);
+        return (max_w, max_h);
     }
-    let scale_w = MAX_RENDER_WIDTH as f32 / vw as f32;
-    let scale_h = MAX_RENDER_HEIGHT as f32 / vh as f32;
+    let scale_w = max_w as f32 / vw as f32;
+    let scale_h = max_h as f32 / vh as f32;
     let scale = scale_w.min(scale_h).min(1.0);
     let w = ((vw as f32 * scale).round() as i32).max(64) & !1;
     let h = ((vh as f32 * scale).round() as i32).max(64) & !1;
@@ -364,6 +367,8 @@ fn run_loop(
 
     set_opt(&api, ctx, "vo", "libmpv");
     set_opt(&api, ctx, "hwdec", "auto-safe");
+    set_opt(&api, ctx, "sws-scaler", "fast-bilinear");
+    set_opt(&api, ctx, "vd-lavc-threads", "0");
     set_opt(&api, ctx, "keep-open", "yes");
     set_opt(&api, ctx, "terminal", "no");
     set_opt(&api, ctx, "msg-level", "all=error");
@@ -421,11 +426,18 @@ fn run_loop(
     let rgba_fmt = CString::new("rgba").expect("static cstr");
     let mut pixels: Vec<u8> = Vec::new();
     let mut tick_count: u32 = 0;
+    let mut frame_seq: u64 = 0;
+    let mut max_w = MINI_RENDER_WIDTH;
+    let mut max_h = MINI_RENDER_HEIGHT;
+    let mut is_paused = false;
 
     'outer: loop {
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
-                EmbedCommand::Pause(p) => set_flag(&api, ctx, "pause", p),
+                EmbedCommand::Pause(p) => {
+                    is_paused = p;
+                    set_flag(&api, ctx, "pause", p);
+                }
                 EmbedCommand::SeekRelative(delta) => {
                     let arg = format!("{delta:.2}");
                     run_cmd(&api, ctx, &["seek", &arg, "relative"]);
@@ -434,14 +446,18 @@ fn run_loop(
                     let arg = format!("{pos:.2}");
                     run_cmd(&api, ctx, &["seek", &arg, "absolute"]);
                 }
-                EmbedCommand::LoadFile(next_url, next_resume) => {
-                    if let Some(second) = next_resume {
-                        if second > 0.0 {
-                            set_opt(&api, ctx, "start", &format!("{second:.3}"));
-                        }
+                EmbedCommand::SetFullscreen(fs) => {
+                    if fs {
+                        max_w = FULL_RENDER_WIDTH;
+                        max_h = FULL_RENDER_HEIGHT;
+                    } else {
+                        max_w = MINI_RENDER_WIDTH;
+                        max_h = MINI_RENDER_HEIGHT;
                     }
-                    run_cmd(&api, ctx, &["loadfile", &next_url, "replace"]);
-                    set_flag(&api, ctx, "pause", false);
+                    unsafe {
+                        let signal_ref = &*signal_ptr;
+                        signal_ref.dirty.store(true, Ordering::Release);
+                    }
                 }
                 EmbedCommand::Quit => break 'outer,
             }
@@ -452,7 +468,7 @@ fn run_loop(
         if signal_ref.dirty.swap(false, Ordering::AcqRel) {
             let flags = unsafe { (api.render_update)(rctx) };
             if (flags & MPV_RENDER_UPDATE_FRAME) != 0 {
-                let (w, h) = target_dimensions(&api, ctx);
+                let (w, h) = target_dimensions(&api, ctx, max_w, max_h);
                 let needed = (w as usize) * (h as usize) * 4;
                 if pixels.len() != needed {
                     pixels.resize(needed, 0);
@@ -483,6 +499,7 @@ fn run_loop(
                 ];
                 let rc = unsafe { (api.render_render)(rctx, params.as_ptr()) };
                 if rc >= 0 {
+                    frame_seq = frame_seq.wrapping_add(1);
                     new_handle = Some(Handle::from_rgba(w as u32, h as u32, pixels.clone()));
                 }
             }
@@ -493,9 +510,13 @@ fn run_loop(
             let pos = get_f64(&api, ctx, "time-pos");
             let dur = get_f64(&api, ctx, "duration");
             let paused = get_flag(&api, ctx, "pause");
+            if let Some(pa) = paused {
+                is_paused = pa;
+            }
             if let Ok(mut guard) = state.lock() {
                 if let Some(handle) = new_handle {
                     guard.handle = Some(handle);
+                    guard.frame_seq = frame_seq;
                 }
                 if let Some(p) = pos {
                     guard.position = p;
@@ -510,7 +531,7 @@ fn run_loop(
             }
         }
 
-        thread::sleep(Duration::from_millis(16));
+        thread::sleep(Duration::from_millis(if is_paused { 50 } else { 16 }));
     }
 
     unsafe {

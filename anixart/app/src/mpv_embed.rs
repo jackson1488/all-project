@@ -489,7 +489,7 @@ fn run_loop(
         }
 
         tick_count = tick_count.wrapping_add(1);
-        if new_handle.is_some() || tick_count % 6 == 0 {
+        if new_handle.is_some() || tick_count.is_multiple_of(6) {
             let pos = get_f64(&api, ctx, "time-pos");
             let dur = get_f64(&api, ctx, "duration");
             let paused = get_flag(&api, ctx, "pause");

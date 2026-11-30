@@ -742,7 +742,7 @@ pub fn view<'a>(
         slider(0.0..=duration, value, |pos| {
             Message::PlayerSeekTo(f64::from(pos))
         })
-        .step(1.0)
+        .step(1.0_f32)
         .width(Length::Fill),
         widgets::muted(time_label(player.duration)),
     ]

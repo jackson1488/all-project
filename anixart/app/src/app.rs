@@ -1087,7 +1087,7 @@ impl App {
                         "❌ Видео не найдено для '{}'. Проверьте страницу: {}",
                         caption,
                         self.release.episodes.get(pending.unwrap_or(0))
-                            .and_then(|e| e.url.as_ref())
+                            .map(|e| e.url.as_str())
                             .unwrap_or("неизвестно")
                     ));
                     return Task::none();

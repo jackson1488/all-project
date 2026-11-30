@@ -16,8 +16,11 @@ pub fn extract_release_and_ep(url: &str) -> Option<(String, i32)> {
 #[derive(Debug, Deserialize)]
 struct AniLibriaEpisode {
     ordinal: Option<i32>,
+    #[serde(alias = "hls_1080")]
     hls1080: Option<String>,
+    #[serde(alias = "hls_720")]
     hls720: Option<String>,
+    #[serde(alias = "hls_480")]
     hls480: Option<String>,
 }
 

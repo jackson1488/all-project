@@ -239,7 +239,7 @@ pub fn mpv_arguments(video: &ParsedVideo, caption: &str, socket: &Path, resume: 
         .ok_or_else(|| {
             let qualities = video.qualities.keys().fold(String::new(), |mut acc, q| {
                 if !acc.is_empty() {
-                    acc.push(", ");
+                    acc.push_str(", ");
                 }
                 acc.push_str(q);
                 acc

@@ -38,7 +38,7 @@ use std::time::Duration;
 use anixart_parsers::ParsedVideo;
 use iced::widget::{
     button, column, container, horizontal_space, image, mouse_area, row, slider, stack, svg, text,
-    vertical_space, Column, Row,
+    vertical_space, Column,
 };
 use iced::{alignment, Background, Color, ContentFit, Element, Length};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

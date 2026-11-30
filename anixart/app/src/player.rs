@@ -626,7 +626,7 @@ pub fn view<'a>(
             .episode
             .and_then(|idx| {
                 releases.episodes.get(idx).map(|ep| {
-                    let name = ep.name.trim();
+                    let name = ep.name.as_deref().map(str::trim).unwrap_or("");
                     if !name.is_empty() {
                         name.to_owned()
                     } else if ep.position > 0 {

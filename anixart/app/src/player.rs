@@ -46,7 +46,7 @@ use tokio::net::UnixStream;
 use crate::app::Message;
 use crate::mpv_embed::EmbeddedMpv;
 use crate::posters::PosterCache;
-use crate::release::{self, ReleaseView};
+use crate::release::ReleaseView;
 use crate::theme;
 use crate::widgets;
 
@@ -624,8 +624,18 @@ pub fn view<'a>(
     let ep_subtitle = {
         let ep_part = player
             .episode
-            .and_then(|idx| releases.episodes.get(idx))
-            .map(release::episode_title)
+            .and_then(|idx| {
+                releases.episodes.get(idx).map(|ep| {
+                    let name = ep.name.trim();
+                    if !name.is_empty() {
+                        name.to_owned()
+                    } else if ep.position > 0 {
+                        format!("Серия {}", ep.position)
+                    } else {
+                        format!("Серия {}", idx + 1)
+                    }
+                })
+            })
             .unwrap_or_default();
         widgets::join_meta(vec![ep_part, player.voiceover.clone(), player.source.clone()])
     };
@@ -642,7 +652,7 @@ pub fn view<'a>(
                 .style(theme::styles::ghost)
                 .on_press(Message::PlayerBack),
             column![
-                text(anime_title).size(16).color(theme::TEXT_PRIMARY),
+                text(anime_title).size(16).color(theme::TEXT),
                 text(ep_subtitle).size(12).color(theme::TEXT_MUTED),
             ]
             .spacing(2)
@@ -817,7 +827,7 @@ fn dropdown_menu<'a>(player: &'a Player, releases: &'a ReleaseView) -> Element<'
                 widgets::muted("Серии:".to_owned()),
                 scrollable(ep_pills)
                     .direction(scrollable::Direction::Horizontal(
-                        scrollable::Scrollbar::new().height(4).scroller_width(4),
+                        scrollable::Scrollbar::new().width(4).scroller_width(4),
                     ))
                     .width(Length::Fill),
             ]

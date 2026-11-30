@@ -36,35 +36,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anixart_parsers::ParsedVideo;
-use iced::widget::{button, horizontal_space, progress_bar, Column, Row};
-use iced::{alignment, Element, Length};
+use iced::widget::{
+    button, column, container, horizontal_space, image, row, scrollable, slider, text, Column, Row,
+};
+use iced::{alignment, Background, Color, ContentFit, Element, Length};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 use crate::app::Message;
-use crate::posters::{self, PosterCache};
+use crate::mpv_embed::EmbeddedMpv;
+use crate::posters::PosterCache;
 use crate::release::{self, ReleaseView};
 use crate::theme;
-use crate::util;
 use crate::widgets;
 
 /// Счётчик сокетов этого процесса: путь обязан быть разным у каждого плеера.
 static SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Интервал опроса часов плеера — 500 ms достаточно живо двигает полосу и не
-/// будит сокет лишними соединениями.
+/// Интервал опроса часов внешнего `mpv` (fallback).
 pub const TICK_INTERVAL: Duration = Duration::from_millis(500);
 
-/// Шаг перемотки кнопками «−10 сек» / «+10 сек».
-pub const SEEK_STEP: f64 = 10.0;
+/// Интервал обновления кадров встроенного плеера (~30 fps).
+pub const EMBED_TICK_INTERVAL: Duration = Duration::from_millis(33);
+
+/// Шаг перемотки кнопками «−5 с» / «+5 с».
+pub const SEEK_STEP: f64 = 5.0;
 
 /// Шаг «Пропустить опенинг»: типичная опенинг‑вставка в тайтлах — 85 секунд.
 pub const SKIP_INTRO: f64 = 85.0;
 
-/// Порядок приоритета качеств: от высшего к низшему — так пилюли выстраиваются
-/// на экране, и «1080p» оказывается слева, а не в произвольном месте карты.
+/// Порядок качеств от 360p до 1080p (и выше).
 const QUALITY_ORDER: [&str; 8] =
-    ["2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "Default"];
+    ["360p", "480p", "720p", "1080p", "1440p", "2160p", "240p", "Default"];
 
 /// Один запущенный `mpv` с его управляющим сокетом.
 #[derive(Debug)]
@@ -89,12 +92,20 @@ impl Mpv {
 }
 
 /// Состояние встроенного плеера: что играет и как его достать.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Player {
-    /// Сокет и процесс; `None` — плеер не поднят или уже закрыт.
+    /// Встроенный рендер `libmpv` внутри окна приложения.
+    pub embed: Option<EmbeddedMpv>,
+    /// Последний кадр видео (RGBA) для `iced::widget::image`.
+    pub frame: Option<image::Handle>,
+    /// Внешний процесс и IPC-сокет (резервный вариант, если `libmpv` недоступна).
     pub mpv: Option<Mpv>,
     /// Разрешённое видео текущей серии — из него читаются пилюли качества.
     pub video: Option<ParsedVideo>,
+    /// Выбранное качество (`360p`..`1080p`), чтобы не терять список при переключении.
+    pub current_quality: Option<String>,
+    /// Открыто ли верхнее выплывающее меню (качество / серии).
+    pub menu_open: bool,
     /// Индекс серии в `ReleaseView::episodes`, которую смотрим сейчас.
     pub episode: Option<usize>,
     /// Заголовок окна `mpv` и подпись на экране: «Релиз — Серия».
@@ -111,14 +122,37 @@ pub struct Player {
     pub last_error: Option<String>,
 }
 
+impl std::fmt::Debug for Player {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Player")
+            .field("embedded", &self.embed.is_some())
+            .field("mpv", &self.mpv)
+            .field("caption", &self.caption)
+            .field("paused", &self.paused)
+            .field("position", &self.position)
+            .field("duration", &self.duration)
+            .finish()
+    }
+}
+
 impl Player {
-    /// Поднимает `mpv` с IPC и делает его текущим плеером.
-    ///
-    /// Старый процесс, если он был, убивается до запуска нового: два `mpv` на
-    /// одном сокете не помещаются, а второй поверх первого оставил бы сироту.
+    /// Поднимает встроенный `libmpv` (или внешний `mpv` как fallback).
     pub fn start(
         &mut self,
         video: ParsedVideo,
+        caption: &str,
+        voiceover: &str,
+        source: &str,
+        resume: Option<f64>,
+    ) -> Result<(), String> {
+        self.start_with_url(video, None, caption, voiceover, source, resume)
+    }
+
+    /// Запуск воспроизведения с явным выбором качества (сохраняя полный список качеств).
+    pub fn start_with_url(
+        &mut self,
+        video: ParsedVideo,
+        selected_quality: Option<String>,
         caption: &str,
         voiceover: &str,
         source: &str,
@@ -129,10 +163,57 @@ impl Player {
                 self.last_error = Some(error);
             }
         }
+        self.embed = None;
+        self.frame = None;
 
-        let mpv = spawn_mpv(&video, caption, resume)?;
-        self.mpv = Some(mpv);
+        let chosen_quality = selected_quality
+            .filter(|q| video.qualities.contains_key(q))
+            .or_else(|| {
+                video.best_url().and_then(|best| {
+                    video
+                        .qualities
+                        .iter()
+                        .find(|(_, u)| u.as_str() == best)
+                        .map(|(k, _)| k.clone())
+                })
+            });
+
+        let play_url = chosen_quality
+            .as_deref()
+            .and_then(|q| video.qualities.get(q))
+            .map(String::as_str)
+            .or_else(|| video.best_url())
+            .ok_or_else(|| "Нет доступных качеств видео".to_owned())?
+            .to_owned();
+
+        let headers: Vec<(String, String)> = video
+            .headers
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+
+        match EmbeddedMpv::start(play_url, headers, resume) {
+            Ok(embed) => {
+                self.embed = Some(embed);
+            }
+            Err(_) => {
+                let mut single = ParsedVideo::new(video.source);
+                let q_key = chosen_quality.clone().unwrap_or_else(|| "Default".to_owned());
+                if let Some(u) = video.qualities.get(&q_key).cloned() {
+                    single = single.with_quality(q_key, u);
+                } else if let Some(u) = video.best_url() {
+                    single = single.with_quality("Default", u.to_owned());
+                }
+                for (k, v) in &video.headers {
+                    single = single.with_header(k.clone(), v.clone());
+                }
+                let mpv = spawn_mpv(&single, caption, resume)?;
+                self.mpv = Some(mpv);
+            }
+        }
+
         self.video = Some(video);
+        self.current_quality = chosen_quality;
         self.caption = caption.to_owned();
         self.voiceover = voiceover.to_owned();
         self.source = source.to_owned();
@@ -143,9 +224,34 @@ impl Player {
         Ok(())
     }
 
-    /// Жив ли процесс прямо сейчас.
+    /// Синхронизирует кадр и время из встроенного `libmpv`.
+    pub fn sync_embed(&mut self) {
+        let Some(embed) = &self.embed else {
+            return;
+        };
+        let snap = embed.snapshot();
+        if let Some(handle) = snap.handle {
+            self.frame = Some(handle);
+        }
+        self.position = snap.position;
+        self.duration = snap.duration;
+        self.paused = snap.paused;
+        if let Some(err) = snap.error {
+            self.last_error = Some(err);
+        }
+        if !snap.alive {
+            self.embed = None;
+        }
+    }
+
+    /// Включён ли встроенный рендер (внутри окна приложения).
+    pub fn is_embedded(&self) -> bool {
+        self.embed.is_some()
+    }
+
+    /// Жив ли плеер прямо сейчас (встроенный или внешний).
     pub fn alive(&self) -> bool {
-        self.mpv.is_some()
+        self.embed.is_some() || self.mpv.is_some()
     }
 
     /// Путь сокета для подписки и команд.
@@ -200,14 +306,18 @@ impl Player {
         ))
     }
 
-    /// Закрыть плеер: убить процесс, стереть сокет, оставить состояние серий.
+    /// Закрыть плеер: остановить встроенный `libmpv` или внешний `mpv`.
     pub fn stop(&mut self) {
+        self.embed = None;
+        self.frame = None;
         if let Some(mpv) = self.mpv.take() {
             if let Some(error) = mpv.shutdown() {
                 self.last_error = Some(error);
             }
         }
         self.video = None;
+        self.current_quality = None;
+        self.menu_open = false;
         self.episode = None;
         self.paused = false;
         self.position = 0.0;
@@ -492,204 +602,249 @@ pub fn neighbour_episode(order: &[usize], current: usize, forward: bool) -> Opti
     order.get(next).copied()
 }
 
-/// Экран плеера: обложка и название релиза, полоса, пилюли качества, управление
-/// и список серий — всё в одном окне клиента.
+/// Минималистичный встроенный экран плеера:
+/// - Сверху слева: кнопка «←» и название аниме (+ текущая серия/озвучка).
+/// - Сверху справа: бейдж качества и кнопка выплывающего меню («Меню ▾ / ▴»).
+/// - Выплывающее меню сверху: выбор качества (360p..1080p) и серии.
+/// - Центр: встроенный видеоряд `libmpv` на чёрном фоне.
+/// - Снизу: полоса перемотки и минималистичные кнопки («Пред.», «−5 с», «▶/⏸», «+5 с», «След.»).
 pub fn view<'a>(
     player: &'a Player,
     releases: &'a ReleaseView,
-    cache: &'a PosterCache,
-    zone_width: f32,
+    _cache: &'a PosterCache,
+    _zone_width: f32,
 ) -> Element<'a, Message> {
-    let header = header_block(player, releases, cache);
-    widgets::sticky_body(header, zone_width, false, move |_| {
-        episode_column(player, releases)
-    })
-}
+    let anime_title = releases
+        .release
+        .as_ref()
+        .map(widgets::release_title)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| player.caption.clone());
 
-/// Прикреплённая шапка: возврат, постер, название, озвучка и источник, полоса,
-/// качество, управление.
-fn header_block<'a>(
-    player: &'a Player,
-    releases: &'a ReleaseView,
-    cache: &'a PosterCache,
-) -> Element<'a, Message> {
-    let mut head = Column::new().spacing(10);
+    let ep_subtitle = {
+        let ep_part = player
+            .episode
+            .and_then(|idx| releases.episodes.get(idx))
+            .map(release::episode_title)
+            .unwrap_or_default();
+        widgets::join_meta(vec![ep_part, player.voiceover.clone(), player.source.clone()])
+    };
 
-    let top = Row::new()
-        .spacing(10)
-        .align_y(alignment::Vertical::Center)
-        .push(
-            button(widgets::button_label("← Назад к сериям", 14))
-                .padding([8, 16])
+    let quality_badge = player
+        .current_quality
+        .clone()
+        .unwrap_or_else(|| "Авто".to_owned());
+
+    let top_bar = container(
+        row![
+            button(widgets::button_label("←", 16))
+                .padding([6, 12])
                 .style(theme::styles::ghost)
                 .on_press(Message::PlayerBack),
-        )
-        .push(widgets::headline_row(player.caption.clone()))
-        .push(widgets::toggle_pill(
-            if player.paused { "Продолжить" } else { "Пауза" }.to_owned(),
-            player.paused,
-            Message::PlayerPauseToggle,
-        ));
-    head = head.push(top);
+            column![
+                text(anime_title).size(16).color(theme::TEXT_PRIMARY),
+                text(ep_subtitle).size(12).color(theme::TEXT_MUTED),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            widgets::muted(quality_badge),
+            widgets::toggle_pill(
+                if player.menu_open {
+                    "Меню ▴".to_owned()
+                } else {
+                    "Меню ▾".to_owned()
+                },
+                player.menu_open,
+                Message::PlayerToggleMenu,
+            ),
+        ]
+        .spacing(10)
+        .align_y(alignment::Vertical::Center),
+    )
+    .padding([8, 14])
+    .width(Length::Fill)
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.08, 0.08, 0.10, 0.94))),
+        ..Default::default()
+    });
 
-    // Обложка открытого релиза — тот же постер, что на его странице: прилёт
-    // байтов не меняет структуру дерева, только содержимое картинки.
-    if let Some(release) = releases.release.as_ref() {
-        let title = widgets::release_title(release);
-        let poster = widgets::artwork(
-            cache,
-            &posters::release_key(release.id),
-            &title,
-            widgets::THUMB_WIDTH,
-            widgets::THUMB_HEIGHT,
-        );
-        let meta = widgets::join_meta(vec![
-            player.voiceover.clone(),
-            player.source.clone(),
-            if player.alive() {
-                String::new()
-            } else {
-                "mpv закрыт".to_owned()
-            },
-        ]);
-        let mut facts = Column::new().spacing(6).width(Length::Fill).push(widgets::muted(
-            release
-                .title_ru
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .unwrap_or(title.as_str())
-                .to_owned(),
-        ));
-        if !meta.is_empty() {
-            facts = facts.push(widgets::muted(meta));
-        }
-        if let Some(error) = &player.last_error {
-            facts = facts.push(widgets::muted(format!("Команда не прошла: {error}")));
-        }
-        head = head.push(
-            Row::new()
-                .spacing(16)
-                .align_y(alignment::Vertical::Top)
-                .push(poster)
-                .push(facts),
-        );
-    } else {
-        let meta = widgets::join_meta(vec![
-            player.voiceover.clone(),
-            player.source.clone(),
-            if player.alive() {
-                String::new()
-            } else {
-                "mpv закрыт".to_owned()
-            },
-        ]);
-        if !meta.is_empty() {
-            head = head.push(widgets::muted(meta));
-        }
-        if let Some(error) = &player.last_error {
-            head = head.push(widgets::muted(format!("Команда не прошла: {error}")));
-        }
+    let mut root = Column::new().width(Length::Fill).height(Length::Fill);
+    root = root.push(top_bar);
+
+    if player.menu_open {
+        root = root.push(dropdown_menu(player, releases));
     }
 
-    // Полоса: известная длительность — делитель, иначе полоса пустая.
-    let duration = if player.duration > 0.0 { player.duration as f32 } else { 1.0 };
+    if let Some(error) = &player.last_error {
+        root = root.push(
+            container(widgets::muted(format!("Ошибка плеера: {error}")))
+                .padding([4, 14])
+                .width(Length::Fill),
+        );
+    }
+
+    let video_area: Element<'a, Message> = if let Some(handle) = &player.frame {
+        container(
+            image(handle.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Contain),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::BLACK)),
+            ..Default::default()
+        })
+        .into()
+    } else {
+        let placeholder = if player.is_embedded() {
+            "Загрузка видео…"
+        } else if player.alive() {
+            "Воспроизведение во внешнем mpv…"
+        } else {
+            "Плеер остановлен"
+        };
+        container(text(placeholder).size(15).color(theme::TEXT_MUTED))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                ..Default::default()
+            })
+            .into()
+    };
+    root = root.push(video_area);
+
+    let duration = if player.duration > 0.0 {
+        player.duration as f32
+    } else {
+        1.0
+    };
     let value = (player.position as f32).clamp(0.0, duration);
-    head = head.push(
-        Row::new()
-            .spacing(10)
-            .align_y(alignment::Vertical::Center)
-            .push(widgets::muted(time_label(player.position)))
-            .push(
-                progress_bar(0.0..=duration, value)
-                    .height(6)
-                    .width(Length::Fill),
-            )
-            .push(widgets::muted(time_label(player.duration))),
-    );
+
+    let seek_row = row![
+        widgets::muted(time_label(player.position)),
+        slider(0.0..=duration, value, |pos| {
+            Message::PlayerSeekTo(f64::from(pos))
+        })
+        .step(1.0)
+        .width(Length::Fill),
+        widgets::muted(time_label(player.duration)),
+    ]
+    .spacing(10)
+    .align_y(alignment::Vertical::Center);
+
+    let controls_row = row![
+        horizontal_space(),
+        widgets::action("Пред.", Some(Message::PlayerPrevious)),
+        widgets::action("−5 с", Some(Message::PlayerSeek(-SEEK_STEP))),
+        widgets::toggle_pill(
+            if player.paused { "▶" } else { "⏸" }.to_owned(),
+            !player.paused,
+            Message::PlayerPauseToggle,
+        ),
+        widgets::action("+5 с", Some(Message::PlayerSeek(SEEK_STEP))),
+        widgets::action("След.", Some(Message::PlayerNext)),
+        horizontal_space(),
+    ]
+    .spacing(10)
+    .align_y(alignment::Vertical::Center);
+
+    let bottom_bar = container(column![seek_row, controls_row].spacing(8))
+        .padding([10, 16])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.08, 0.08, 0.10, 0.94))),
+            ..Default::default()
+        });
+
+    root.push(bottom_bar).into()
+}
+
+/// Выплывающее меню сверху: переключение качества (360p..1080p) и быстрый выбор серии.
+fn dropdown_menu<'a>(player: &'a Player, releases: &'a ReleaseView) -> Element<'a, Message> {
+    let mut panel = Column::new().spacing(10);
 
     if let Some(video) = &player.video {
         let qualities = quality_list(video);
-        if qualities.len() > 1 {
-            let pills = qualities.into_iter().fold(Row::new().spacing(8), |row, quality| {
-                row.push(widgets::pill(
-                    quality.clone(),
-                    is_current_quality(video, &quality),
-                    Message::PlayerQuality(quality),
-                ))
+        if !qualities.is_empty() {
+            let pills = qualities.into_iter().fold(Row::new().spacing(8), |r, q| {
+                let active = is_current_quality(player, video, &q);
+                r.push(widgets::pill(q.clone(), active, Message::PlayerQuality(q)))
             });
-            head = head.push(widgets::section("Качество".to_owned(), pills.wrap()));
+            panel = panel.push(
+                row![widgets::muted("Качество:".to_owned()), pills.wrap()]
+                    .spacing(10)
+                    .align_y(alignment::Vertical::Center),
+            );
         }
     }
 
-    let controls = Row::new()
-        .spacing(8)
-        .align_y(alignment::Vertical::Center)
-        .push(widgets::action("−10 сек", Some(Message::PlayerSeek(-SEEK_STEP))))
-        .push(widgets::action("+10 сек", Some(Message::PlayerSeek(SEEK_STEP))))
-        .push(widgets::action(
-            "Пропустить опенинг (+85 сек)",
-            Some(Message::PlayerSeek(SKIP_INTRO)),
-        ))
-        .push(widgets::action("Предыдущая серия", Some(Message::PlayerPrevious)))
-        .push(widgets::action("Следующая серия", Some(Message::PlayerNext)))
-        .push(horizontal_space());
-    head.push(controls).into()
+    if !releases.episodes.is_empty() {
+        let waiting = releases.pending.is_some();
+        let ep_pills = releases.ordered_episodes().into_iter().fold(
+            Row::new().spacing(6),
+            |r, index| {
+                let ep = &releases.episodes[index];
+                let current = player.episode == Some(index);
+                let label = if ep.position > 0 {
+                    format!("{}", ep.position)
+                } else {
+                    format!("{}", index + 1)
+                };
+                let pill = button(widgets::button_label(label, 13))
+                    .padding([5, 11])
+                    .style(if current {
+                        theme::styles::pill_active
+                    } else {
+                        theme::styles::pill
+                    });
+                let pill = if !waiting && !current {
+                    pill.on_press(Message::PlayEpisode(index))
+                } else {
+                    pill
+                };
+                r.push(pill)
+            },
+        );
+        panel = panel.push(
+            row![
+                widgets::muted("Серии:".to_owned()),
+                scrollable(ep_pills)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().height(4).scroller_width(4),
+                    ))
+                    .width(Length::Fill),
+            ]
+            .spacing(10)
+            .align_y(alignment::Vertical::Center),
+        );
+    }
+
+    container(panel)
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.96))),
+            ..Default::default()
+        })
+        .into()
 }
 
-/// Текущее качество — то, чья ссылка равна играемой.
-fn is_current_quality(video: &ParsedVideo, quality: &str) -> bool {
+/// Текущее качество — выбранное пользователем либо ссылка `best_url`.
+fn is_current_quality(player: &Player, video: &ParsedVideo, quality: &str) -> bool {
+    if let Some(selected) = &player.current_quality {
+        return selected == quality;
+    }
     video
         .best_url()
         .map(|url| video.qualities.get(quality).map(|candidate| candidate == url).unwrap_or(false))
         .unwrap_or(false)
-}
-
-/// Тело: список серий тем же компактным рядом, что и на экранах источников.
-fn episode_column<'a>(player: &'a Player, releases: &'a ReleaseView) -> Column<'a, Message> {
-    let mut body = Column::new().spacing(12);
-
-    if releases.episodes.is_empty() {
-        return body.push(widgets::busy(
-            "Список серий пуст — вернитесь к озвучкам и выберите другой источник".to_owned(),
-        ));
-    }
-
-    let waiting = releases.pending.is_some();
-    let mut rows = Column::new().spacing(6);
-    for index in releases.ordered_episodes() {
-        let episode = &releases.episodes[index];
-        let current = player.episode == Some(index);
-        let action = if current && player.alive() {
-            if player.paused { "Пауза" } else { "Играет" }
-        } else if waiting {
-            "Решаю ссылку…"
-        } else {
-            "Смотреть"
-        };
-
-        let on_press = if current && player.alive() {
-            Some(Message::PlayerPauseToggle)
-        } else {
-            (!waiting).then_some(Message::PlayEpisode(index))
-        };
-
-        rows = rows.push(release::episode_row(
-            episode,
-            index,
-            current,
-            action,
-            on_press,
-        ));
-    }
-
-    let caption = format!(
-        "Серии · {} · {}",
-        util::count_label(releases.episodes.len() as i64, "эпизод", "эпизода", "эпизодов"),
-        releases.episode_order.label()
-    );
-    body = body.push(widgets::section(caption, rows));
-    body
 }
 
 #[cfg(test)]
@@ -764,7 +919,7 @@ mod tests {
     #[test]
     fn qualities_are_ordered_from_the_highest_down() {
         let list = quality_list(&video());
-        assert_eq!(list, vec!["1080p", "360p", "Default"]);
+        assert_eq!(list, vec!["360p", "1080p", "Default"]);
 
         // неизвестные подписи не теряются, а идут по алфавиту в конце
         let odd = ParsedVideo::new(VideoSource::Vk)

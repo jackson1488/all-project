@@ -265,7 +265,19 @@ async fn resolve_via_ftor(
     let mut qualities = HashMap::new();
     for (k, v) in raw_qualities {
         if let Ok(decoded) = decode_kodik_src(&v) {
-            qualities.insert(k, decoded);
+            // Follow CDN 302 redirects (e.g. cloud2.solodcdn.com -> milanium.cloud2.solodcdn.com)
+            // so mpv/ffmpeg fetches relative .ts segments directly from the edge host.
+            let final_url = match client
+                .get(&decoded)
+                .header("User-Agent", UA)
+                .header("Referer", &normalized_embed)
+                .send()
+                .await
+            {
+                Ok(resp) => resp.url().as_str().to_owned(),
+                Err(_) => decoded,
+            };
+            qualities.insert(k, final_url);
         }
     }
     if qualities.is_empty() {

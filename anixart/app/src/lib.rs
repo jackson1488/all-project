@@ -19,6 +19,7 @@ pub mod bookmarks;
 pub mod feed;
 pub mod lists;
 pub mod login;
+pub mod mpv_embed;
 pub mod net;
 pub mod player;
 pub mod posters;

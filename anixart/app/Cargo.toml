@@ -31,6 +31,7 @@ serde_json = "1"
 # catches the browser redirect, `tokio::time` bounds the wait. iced already drives
 # a tokio runtime (its `tokio` feature), so no second executor is introduced.
 tokio = { version = "1", features = ["net", "io-util", "time", "macros", "rt-multi-thread"] }
+libloading = "0.8"
 
 [lib]
 name = "anixart_app"

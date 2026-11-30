@@ -236,8 +236,12 @@ pub enum Message {
     WindowResized(iced::window::Id, Size),
     /// «Пауза / Продолжить».
     PlayerPauseToggle,
-    /// Перемотка на `delta` секунд: −10, +10, +85 против опенинга.
+    /// Перемотка на `delta` секунд: −5, +5, +85.
     PlayerSeek(f64),
+    /// Перемотка на точную секунду (ползунок).
+    PlayerSeekTo(f64),
+    /// Переключить выплывающее меню сверху (качество / серии).
+    PlayerToggleMenu,
     /// Пилюля качества: тот же поток, другая ссылка, та же секунда.
     PlayerQuality(String),
     /// «Предыдущая серия» и «Следующая серия» — в порядке видимого списка.
@@ -1133,11 +1137,19 @@ impl App {
                 Task::none()
             }
             Message::PlayerPauseToggle => {
-                let Some(command) = self.player.set_paused(!self.player.paused) else {
+                let next_paused = !self.player.paused;
+                if let Some(embed) = &self.player.embed {
+                    self.player.paused = next_paused;
+                    if let Err(err) = embed.set_paused(next_paused) {
+                        self.player.last_error = Some(err);
+                    }
+                    return Task::none();
+                }
+                let Some(command) = self.player.set_paused(next_paused) else {
                     return Task::none();
                 };
                 let socket = self.player.socket().map(Path::to_path_buf);
-                self.player.paused = !self.player.paused;
+                self.player.paused = next_paused;
                 match socket {
                     Some(socket) => Task::perform(
                         player::ipc(socket, command),
@@ -1147,6 +1159,12 @@ impl App {
                 }
             }
             Message::PlayerSeek(delta) => {
+                if let Some(embed) = &self.player.embed {
+                    if let Err(err) = embed.seek_relative(delta) {
+                        self.player.last_error = Some(err);
+                    }
+                    return Task::none();
+                }
                 let Some(command) = self.player.seek(delta) else {
                     return Task::none();
                 };
@@ -1159,16 +1177,52 @@ impl App {
                     None => Task::none(),
                 }
             }
-            Message::PlayerQuality(quality) => {
-                let Some((video, resume)) = self.player.switch_quality(&quality) else {
+            Message::PlayerSeekTo(second) => {
+                if let Some(embed) = &self.player.embed {
+                    self.player.position = second;
+                    if let Err(err) = embed.seek_absolute(second) {
+                        self.player.last_error = Some(err);
+                    }
+                    return Task::none();
+                }
+                let Some(socket) = self.player.socket().map(Path::to_path_buf) else {
                     return Task::none();
                 };
+                let command = vec![
+                    "seek".to_owned(),
+                    format!("{second:.2}"),
+                    "absolute".to_owned(),
+                ];
+                Task::perform(
+                    player::ipc(socket, command),
+                    |reply| Message::PlayerCommanded(reply.map(|_| ())),
+                )
+            }
+            Message::PlayerToggleMenu => {
+                self.player.menu_open = !self.player.menu_open;
+                Task::none()
+            }
+            Message::PlayerQuality(quality) => {
+                let Some(full_video) = self.player.video.clone() else {
+                    return Task::none();
+                };
+                if !full_video.qualities.contains_key(&quality) {
+                    return Task::none();
+                }
+                let resume = self.player.position;
                 let caption = self.player.caption.clone();
                 let voiceover = self.player.voiceover.clone();
                 let source = self.player.source.clone();
                 let episode = self.player.episode;
 
-                match self.player.start(video, &caption, &voiceover, &source, Some(resume)) {
+                match self.player.start_with_url(
+                    full_video,
+                    Some(quality.clone()),
+                    &caption,
+                    &voiceover,
+                    &source,
+                    Some(resume),
+                ) {
                     Ok(()) => {
                         self.player.episode = episode;
                         self.error = None;
@@ -1199,10 +1253,16 @@ impl App {
                 }
                 Task::none()
             }
-            Message::PlayerTickPoll => match self.player.tick() {
-                Some(fut) => Task::perform(fut, Message::PlayerTick),
-                None => Task::none(),
-            },
+            Message::PlayerTickPoll => {
+                if self.player.is_embedded() {
+                    self.player.sync_embed();
+                    return Task::none();
+                }
+                match self.player.tick() {
+                    Some(fut) => Task::perform(fut, Message::PlayerTick),
+                    None => Task::none(),
+                }
+            }
             Message::PlayerTick(reply) => {
                 apply_tick(&mut self.player, reply.map(|values| values.to_vec()));
                 Task::none()
@@ -1546,6 +1606,11 @@ impl App {
         let resizes = iced::window::resize_events()
             .map(|(window, size)| Message::WindowResized(window, size));
 
+        if self.player.is_embedded() {
+            let clock = iced::time::every(player::EMBED_TICK_INTERVAL)
+                .map(|_| Message::PlayerTickPoll);
+            return iced::Subscription::batch([resizes, clock]);
+        }
         if self.player.socket().is_none() {
             return resizes;
         }

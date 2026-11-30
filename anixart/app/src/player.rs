@@ -37,7 +37,8 @@ use std::time::Duration;
 
 use anixart_parsers::ParsedVideo;
 use iced::widget::{
-    button, column, container, horizontal_space, image, row, scrollable, slider, text, Column, Row,
+    button, column, container, horizontal_space, image, row, scrollable, slider, svg, text,
+    Column, Row,
 };
 use iced::{alignment, Background, Color, ContentFit, Element, Length};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -110,6 +111,10 @@ pub struct Player {
     pub current_quality: Option<String>,
     /// Открыто ли верхнее выплывающее меню (качество / серии).
     pub menu_open: bool,
+    /// Открыто ли меню скорости воспроизведения (`0.5x`..`2x`).
+    pub speed_open: bool,
+    /// Текущая скорость воспроизведения (`1.0` по умолчанию).
+    pub speed: f64,
     /// Индекс серии в `ReleaseView::episodes`, которую смотрим сейчас.
     pub episode: Option<usize>,
     /// Заголовок окна `mpv` и подпись на экране: «Релиз — Серия».
@@ -228,6 +233,8 @@ impl Player {
         self.paused = false;
         self.position = resume.unwrap_or(0.0);
         self.duration = 0.0;
+        self.speed = 1.0;
+        self.speed_open = false;
         self.last_error = None;
         Ok(())
     }
@@ -331,6 +338,8 @@ impl Player {
         self.video = None;
         self.current_quality = None;
         self.menu_open = false;
+        self.speed_open = false;
+        self.speed = 1.0;
         self.fullscreen = false;
         self.episode = None;
         self.paused = false;
@@ -616,12 +625,102 @@ pub fn neighbour_episode(order: &[usize], current: usize, forward: bool) -> Opti
     order.get(next).copied()
 }
 
+const ICON_BACK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>"#;
+const ICON_REPLAY_5: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z"/></svg>"#;
+const ICON_FORWARD_5: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>"#;
+const ICON_PREV: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>"#;
+const ICON_PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>"#;
+const ICON_PAUSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>"#;
+const ICON_STOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>"#;
+const ICON_NEXT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>"#;
+const ICON_FULLSCREEN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>"#;
+const ICON_FULLSCREEN_EXIT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>"#;
+const ICON_PIP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg>"#;
+
+fn svg_icon<'a>(bytes: &'static [u8], size: f32) -> svg::Svg<'a> {
+    svg(svg::Handle::from_memory(bytes))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(|_, _| svg::Style {
+            color: Some(theme::TEXT),
+        })
+}
+
+fn speed_label(speed: f64) -> String {
+    if (speed - 1.0).abs() < 0.01 {
+        "Обычн.".to_owned()
+    } else {
+        format!("{speed}x")
+    }
+}
+
+/// Компактная плавающая полоса внизу, когда плеер свёрнут для просмотра других разделов.
+pub fn mini_bar<'a>(player: &'a Player) -> Element<'a, Message> {
+    let thumb: Element<'a, Message> = if let Some(handle) = &player.frame {
+        image(handle.clone())
+            .width(Length::Fixed(64.0))
+            .height(Length::Fixed(36.0))
+            .content_fit(ContentFit::Cover)
+            .into()
+    } else {
+        container(text("").size(10))
+            .width(Length::Fixed(64.0))
+            .height(Length::Fixed(36.0))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                border: iced::border::rounded(6.0),
+                ..Default::default()
+            })
+            .into()
+    };
+
+    let play_icon = if player.paused { ICON_PLAY } else { ICON_PAUSE };
+    let bar = row![
+        thumb,
+        column![
+            text(player.caption.clone()).size(13).color(theme::TEXT),
+            text(format!(
+                "{} / {}",
+                time_label(player.position),
+                time_label(player.duration)
+            ))
+            .size(11)
+            .color(theme::TEXT_MUTED),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(svg_icon(play_icon, 18.0))
+            .padding([6, 10])
+            .style(theme::styles::pill_active)
+            .on_press(Message::PlayerPauseToggle),
+        button(svg_icon(ICON_STOP, 18.0))
+            .padding([6, 10])
+            .style(theme::styles::ghost)
+            .on_press(Message::PlayerStop),
+        widgets::action("Открыть", Some(Message::PlayerRestore)),
+    ]
+    .spacing(10)
+    .align_y(alignment::Vertical::Center);
+
+    container(bar)
+        .padding([8, 14])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.98))),
+            border: iced::Border {
+                color: theme::DIVIDER,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 /// Минималистичный встроенный экран плеера:
-/// - Сверху слева: кнопка «←» и название аниме (+ текущая серия/озвучка).
-/// - Сверху справа: бейдж качества и кнопка выплывающего меню («Меню ▾ / ▴»).
-/// - Выплывающее меню сверху: выбор качества (360p..1080p) и серии.
-/// - Центр: встроенный видеоряд `libmpv` на чёрном фоне.
-/// - Снизу: полоса перемотки и минималистичные кнопки («Пред.», «−5 с», «▶/⏸», «+5 с», «След.»).
+/// - Сверху слева: кнопка «Назад» и название аниме (+ текущая серия/озвучка).
+/// - Сверху справа: бейдж качества, скорость, выплывающее меню, свернуть, полный экран.
+/// - Снизу: полоса перемотки + «Опенинг +90с», слева `5с` назад/вперёд, по центру управление.
 pub fn view<'a>(
     player: &'a Player,
     releases: &'a ReleaseView,
@@ -659,10 +758,16 @@ pub fn view<'a>(
         .clone()
         .unwrap_or_else(|| "Авто".to_owned());
 
+    let fs_icon = if player.fullscreen {
+        ICON_FULLSCREEN_EXIT
+    } else {
+        ICON_FULLSCREEN
+    };
+
     let top_bar = container(
         row![
-            button(widgets::button_label("←", 16))
-                .padding([6, 12])
+            button(svg_icon(ICON_BACK, 18.0))
+                .padding([6, 10])
                 .style(theme::styles::ghost)
                 .on_press(Message::PlayerBack),
             column![
@@ -671,27 +776,34 @@ pub fn view<'a>(
             ]
             .spacing(2)
             .width(Length::Fill),
-            widgets::muted(quality_badge),
             widgets::toggle_pill(
-                if player.menu_open {
-                    "Меню ▴".to_owned()
-                } else {
-                    "Меню ▾".to_owned()
-                },
+                speed_label(player.speed),
+                player.speed_open,
+                Message::PlayerToggleSpeed,
+            ),
+            widgets::toggle_pill(
+                format!("{quality_badge} / Меню"),
                 player.menu_open,
                 Message::PlayerToggleMenu,
             ),
-            widgets::toggle_pill(
-                if player.fullscreen {
-                    "🗗".to_owned()
+            button(
+                row![svg_icon(ICON_PIP, 16.0), widgets::button_label("Скрыть", 13)]
+                    .spacing(6)
+                    .align_y(alignment::Vertical::Center),
+            )
+            .padding([6, 12])
+            .style(theme::styles::ghost)
+            .on_press(Message::PlayerMinimize),
+            button(svg_icon(fs_icon, 18.0))
+                .padding([6, 10])
+                .style(if player.fullscreen {
+                    theme::styles::pill_active
                 } else {
-                    "⛶".to_owned()
-                },
-                player.fullscreen,
-                Message::PlayerToggleFullscreen,
-            ),
+                    theme::styles::ghost
+                })
+                .on_press(Message::PlayerToggleFullscreen),
         ]
-        .spacing(10)
+        .spacing(8)
         .align_y(alignment::Vertical::Center),
     )
     .padding([8, 14])
@@ -703,6 +815,10 @@ pub fn view<'a>(
 
     let mut root = Column::new().width(Length::Fill).height(Length::Fill);
     root = root.push(top_bar);
+
+    if player.speed_open {
+        root = root.push(speed_menu(player));
+    }
 
     if player.menu_open {
         root = root.push(dropdown_menu(player, releases));
@@ -779,41 +895,94 @@ pub fn view<'a>(
         .step(1.0_f32)
         .width(Length::Fill),
         widgets::muted(time_label(player.duration)),
-        widgets::action("⏭ Опенинг +90с", Some(Message::PlayerSeek(SKIP_INTRO))),
+        button(
+            row![
+                svg_icon(ICON_FORWARD_5, 16.0),
+                widgets::button_label("Опенинг +90с", 13),
+            ]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center),
+        )
+        .padding([6, 12])
+        .style(theme::styles::pill_active)
+        .on_press(Message::PlayerSeek(SKIP_INTRO)),
     ]
     .spacing(10)
     .align_y(alignment::Vertical::Center);
 
+    let play_icon = if player.paused { ICON_PLAY } else { ICON_PAUSE };
+
     let controls_row = row![
         row![
-            widgets::action("↺ 5с", Some(Message::PlayerSeek(-SEEK_STEP))),
-            widgets::action("5с ↻", Some(Message::PlayerSeek(SEEK_STEP))),
+            button(
+                row![
+                    svg_icon(ICON_REPLAY_5, 16.0),
+                    widgets::button_label("5с", 13),
+                ]
+                .spacing(5)
+                .align_y(alignment::Vertical::Center),
+            )
+            .padding([8, 12])
+            .style(theme::styles::pill)
+            .on_press(Message::PlayerSeek(-SEEK_STEP)),
+            button(
+                row![
+                    widgets::button_label("5с", 13),
+                    svg_icon(ICON_FORWARD_5, 16.0),
+                ]
+                .spacing(5)
+                .align_y(alignment::Vertical::Center),
+            )
+            .padding([8, 12])
+            .style(theme::styles::pill)
+            .on_press(Message::PlayerSeek(SEEK_STEP)),
         ]
         .spacing(8)
         .align_y(alignment::Vertical::Center),
         horizontal_space(),
         row![
-            widgets::action("⏮", Some(Message::PlayerPrevious)),
-            widgets::toggle_pill(
-                if player.paused { "▶" } else { "⏸" }.to_owned(),
-                !player.paused,
-                Message::PlayerPauseToggle,
-            ),
-            widgets::action("⏹", Some(Message::PlayerStop)),
-            widgets::action("⏭", Some(Message::PlayerNext)),
+            button(svg_icon(ICON_PREV, 20.0))
+                .padding([8, 14])
+                .style(theme::styles::pill)
+                .on_press(Message::PlayerPrevious),
+            button(svg_icon(play_icon, 22.0))
+                .padding([8, 18])
+                .style(theme::styles::pill_active)
+                .on_press(Message::PlayerPauseToggle),
+            button(svg_icon(ICON_STOP, 18.0))
+                .padding([8, 14])
+                .style(theme::styles::pill)
+                .on_press(Message::PlayerStop),
+            button(svg_icon(ICON_NEXT, 20.0))
+                .padding([8, 14])
+                .style(theme::styles::pill)
+                .on_press(Message::PlayerNext),
         ]
-        .spacing(8)
+        .spacing(10)
         .align_y(alignment::Vertical::Center),
         horizontal_space(),
-        widgets::toggle_pill(
-            if player.fullscreen {
-                "🗗 Окно".to_owned()
-            } else {
-                "⛶ Полный".to_owned()
-            },
-            player.fullscreen,
-            Message::PlayerToggleFullscreen,
-        ),
+        button(
+            row![
+                svg_icon(fs_icon, 16.0),
+                widgets::button_label(
+                    if player.fullscreen {
+                        "Окно".to_owned()
+                    } else {
+                        "Полный".to_owned()
+                    },
+                    13,
+                ),
+            ]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center),
+        )
+        .padding([8, 12])
+        .style(if player.fullscreen {
+            theme::styles::pill_active
+        } else {
+            theme::styles::pill
+        })
+        .on_press(Message::PlayerToggleFullscreen),
     ]
     .spacing(10)
     .align_y(alignment::Vertical::Center);
@@ -827,6 +996,30 @@ pub fn view<'a>(
         });
 
     root.push(bottom_bar).into()
+}
+
+fn speed_menu<'a>(player: &'a Player) -> Element<'a, Message> {
+    const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+    let pills = SPEEDS.into_iter().fold(Row::new().spacing(8), |r, spd| {
+        let active = (player.speed - spd).abs() < 0.01;
+        r.push(widgets::pill(
+            speed_label(spd),
+            active,
+            Message::PlayerSpeed(spd),
+        ))
+    });
+    container(
+        row![widgets::muted("Скорость:".to_owned()), pills.wrap()]
+            .spacing(10)
+            .align_y(alignment::Vertical::Center),
+    )
+    .padding([8, 14])
+    .width(Length::Fill)
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.96))),
+        ..Default::default()
+    })
+    .into()
 }
 
 /// Боковая панель серий справа в компактном режиме.

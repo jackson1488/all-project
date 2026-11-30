@@ -671,20 +671,20 @@ pub fn release_tile<'a>(cache: &PosterCache, release: &Release) -> Element<'a, M
         .height(Length::Fixed(42.0))
         .clip(true),
     );
-    if !meta.is_empty() {
-        body = body.push(muted_centered(meta));
-    }
-    if !description.is_empty() {
-        body = body.push(
-            container(
-                line(description.to_owned(), 12, theme::TEXT_MUTED)
-                    .wrapping(text::Wrapping::Word)
-                    .height(Length::Fixed(44.0)),
-            )
-            .height(Length::Fixed(46.0))
+    body = body.push(
+        container(muted_centered(meta))
+            .height(Length::Fixed(20.0))
             .clip(true),
-        );
-    }
+    );
+    body = body.push(
+        container(
+            line(description.to_owned(), 12, theme::TEXT_MUTED)
+                .wrapping(text::Wrapping::Word)
+                .height(Length::Fixed(44.0)),
+        )
+        .height(Length::Fixed(46.0))
+        .clip(true),
+    );
 
     button(body.padding(12))
         .width(Length::FillPortion(1))

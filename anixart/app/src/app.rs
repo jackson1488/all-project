@@ -242,6 +242,14 @@ pub enum Message {
     PlayerSeekTo(f64),
     /// Переключить выплывающее меню сверху (качество / серии).
     PlayerToggleMenu,
+    /// Переключить меню скорости воспроизведения.
+    PlayerToggleSpeed,
+    /// Установить скорость воспроизведения (`0.5`..`2.0`).
+    PlayerSpeed(f64),
+    /// Свернуть плеер в мини-полосу, чтобы пользоваться другими разделами.
+    PlayerMinimize,
+    /// Развернуть свёрнутый плеер обратно на экран.
+    PlayerRestore,
     /// Переключить полноэкранный режим плеера.
     PlayerToggleFullscreen,
     /// Стоп (остановить воспроизведение и вернуться к сериям).
@@ -534,10 +542,6 @@ impl App {
     pub fn restore_session(&mut self) -> Task<Message> {
         match self.store.load() {
             Some(session) => {
-                self.status = Some(format!(
-                    "Сессия {} восстановлена с диска — вход повторять не нужно",
-                    session.method
-                ));
                 self.token = Some(session.token);
                 self.mark_signed_in();
                 self.screen = Screen::Feed;
@@ -1112,7 +1116,7 @@ impl App {
                         self.release.pending = None;
                         self.error = None;
                         self.push_screen(Screen::Player);
-                        self.status = Some(format!("Плеер запущен: {caption}"));
+                        self.status = None;
                         return self.record_history(pending);
                     }
                     Err(error) => {
@@ -1206,6 +1210,59 @@ impl App {
             }
             Message::PlayerToggleMenu => {
                 self.player.menu_open = !self.player.menu_open;
+                if self.player.menu_open {
+                    self.player.speed_open = false;
+                }
+                Task::none()
+            }
+            Message::PlayerToggleSpeed => {
+                self.player.speed_open = !self.player.speed_open;
+                if self.player.speed_open {
+                    self.player.menu_open = false;
+                }
+                Task::none()
+            }
+            Message::PlayerSpeed(speed) => {
+                self.player.speed = speed;
+                self.player.speed_open = false;
+                if let Some(embed) = &self.player.embed {
+                    if let Err(err) = embed.set_speed(speed) {
+                        self.player.last_error = Some(err);
+                    }
+                    return Task::none();
+                }
+                if let Some(socket) = self.player.socket().map(Path::to_path_buf) {
+                    let command = vec![
+                        "set_property".to_owned(),
+                        "speed".to_owned(),
+                        format!("{speed:.2}"),
+                    ];
+                    return Task::perform(player::ipc(socket, command), |reply| {
+                        Message::PlayerCommanded(reply.map(|_| ()))
+                    });
+                }
+                Task::none()
+            }
+            Message::PlayerMinimize => {
+                let was_fs = self.player.fullscreen;
+                self.player.fullscreen = false;
+                if let Some(embed) = &self.player.embed {
+                    let _ = embed.set_fullscreen(false);
+                }
+                if self.screen == Screen::Player {
+                    self.pop_screen();
+                }
+                if was_fs {
+                    if let Some(id) = self.window_id {
+                        return iced::window::change_mode(id, iced::window::Mode::Windowed);
+                    }
+                }
+                Task::none()
+            }
+            Message::PlayerRestore => {
+                if self.player.alive() && self.screen != Screen::Player {
+                    self.push_screen(Screen::Player);
+                }
                 Task::none()
             }
             Message::PlayerToggleFullscreen => {
@@ -1262,8 +1319,9 @@ impl App {
                 ) {
                     Ok(()) => {
                         self.player.episode = episode;
+                        self.player.menu_open = false;
                         self.error = None;
-                        self.status = Some(format!("Качество переключено: {quality}"));
+                        self.status = None;
                         Task::none()
                     }
                     Err(error) => {
@@ -2131,7 +2189,12 @@ impl App {
         }
         column = column.push(self.screen_body());
 
-        if self.screen == Screen::Login {
+        if self.player.alive() && self.screen != Screen::Player && self.screen != Screen::Login {
+            column = column.push(player::mini_bar(&self.player));
+        }
+
+        if self.screen == Screen::Login || (self.screen == Screen::Player && self.player.fullscreen)
+        {
             return column.into();
         }
 

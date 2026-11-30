@@ -17,6 +17,19 @@ const MPV_FORMAT_FLAG: c_int = 3;
 const MPV_FORMAT_INT64: c_int = 4;
 const MPV_FORMAT_DOUBLE: c_int = 5;
 
+const MPV_EVENT_NONE: c_int = 0;
+const MPV_EVENT_END_FILE: c_int = 7;
+const MPV_EVENT_VIDEO_RECONFIG: c_int = 17;
+const MPV_EVENT_PLAYBACK_RESTART: c_int = 21;
+
+#[repr(C)]
+struct MpvEvent {
+    event_id: c_int,
+    error: c_int,
+    reply_userdata: u64,
+    data: *mut c_void,
+}
+
 const MPV_RENDER_PARAM_INVALID: c_int = 0;
 const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
 const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
@@ -46,6 +59,7 @@ type FnMpvSetProperty =
     unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_void) -> c_int;
 type FnMpvGetProperty =
     unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_void) -> c_int;
+type FnMpvWaitEvent = unsafe extern "C" fn(*mut c_void, f64) -> *mut MpvEvent;
 type FnMpvRenderContextCreate =
     unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *const MpvRenderParam) -> c_int;
 type FnMpvRenderContextFree = unsafe extern "C" fn(*mut c_void);
@@ -67,6 +81,7 @@ struct MpvApi {
     command: FnMpvCommand,
     set_property: FnMpvSetProperty,
     get_property: FnMpvGetProperty,
+    wait_event: FnMpvWaitEvent,
     render_create: FnMpvRenderContextCreate,
     render_free: FnMpvRenderContextFree,
     render_set_update_cb: FnMpvRenderContextSetUpdateCallback,
@@ -112,6 +127,9 @@ impl MpvApi {
             let get_property = *lib
                 .get::<FnMpvGetProperty>(b"mpv_get_property\0")
                 .map_err(|e| e.to_string())?;
+            let wait_event = *lib
+                .get::<FnMpvWaitEvent>(b"mpv_wait_event\0")
+                .map_err(|e| e.to_string())?;
             let render_create = *lib
                 .get::<FnMpvRenderContextCreate>(b"mpv_render_context_create\0")
                 .map_err(|e| e.to_string())?;
@@ -137,6 +155,7 @@ impl MpvApi {
                 command,
                 set_property,
                 get_property,
+                wait_event,
                 render_create,
                 render_free,
                 render_set_update_cb,
@@ -163,6 +182,7 @@ enum EmbedCommand {
     SeekRelative(f64),
     SeekAbsolute(f64),
     SetFullscreen(bool),
+    SetSpeed(f64),
     Quit,
 }
 
@@ -247,6 +267,12 @@ impl EmbeddedMpv {
     pub fn set_fullscreen(&self, fullscreen: bool) -> Result<(), String> {
         self.tx
             .send(EmbedCommand::SetFullscreen(fullscreen))
+            .map_err(|_| "Встроенный плеер уже закрыт".to_owned())
+    }
+
+    pub fn set_speed(&self, speed: f64) -> Result<(), String> {
+        self.tx
+            .send(EmbedCommand::SetSpeed(speed))
             .map_err(|_| "Встроенный плеер уже закрыт".to_owned())
     }
 }
@@ -336,6 +362,19 @@ fn set_flag(api: &MpvApi, ctx: *mut c_void, name: &str, value: bool) {
     }
 }
 
+fn set_f64(api: &MpvApi, ctx: *mut c_void, name: &str, mut value: f64) {
+    if let Ok(cname) = CString::new(name) {
+        unsafe {
+            (api.set_property)(
+                ctx,
+                cname.as_ptr(),
+                MPV_FORMAT_DOUBLE,
+                (&mut value as *mut f64).cast::<c_void>(),
+            );
+        }
+    }
+}
+
 fn target_dimensions(api: &MpvApi, ctx: *mut c_void, max_w: i32, max_h: i32) -> (i32, i32) {
     let vw = get_i64(api, ctx, "video-params/w").unwrap_or(max_w as i64) as i32;
     let vh = get_i64(api, ctx, "video-params/h").unwrap_or(max_h as i64) as i32;
@@ -369,6 +408,14 @@ fn run_loop(
     set_opt(&api, ctx, "hwdec", "auto-safe");
     set_opt(&api, ctx, "sws-scaler", "fast-bilinear");
     set_opt(&api, ctx, "vd-lavc-threads", "0");
+    set_opt(&api, ctx, "demuxer-max-bytes", "16MiB");
+    set_opt(&api, ctx, "demuxer-max-back-bytes", "8MiB");
+    set_opt(
+        &api,
+        ctx,
+        "user-agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    );
     set_opt(&api, ctx, "keep-open", "yes");
     set_opt(&api, ctx, "terminal", "no");
     set_opt(&api, ctx, "msg-level", "all=error");
@@ -459,7 +506,34 @@ fn run_loop(
                         signal_ref.dirty.store(true, Ordering::Release);
                     }
                 }
+                EmbedCommand::SetSpeed(speed) => {
+                    set_f64(&api, ctx, "speed", speed);
+                }
                 EmbedCommand::Quit => break 'outer,
+            }
+        }
+
+        // Дренируем события libmpv: без этого внутренний цикл может не продвигать
+        // состояния, а ошибки потока останутся незамеченными.
+        loop {
+            let ev = unsafe { (api.wait_event)(ctx, 0.0) };
+            if ev.is_null() {
+                break;
+            }
+            let event_id = unsafe { (*ev).event_id };
+            if event_id == MPV_EVENT_NONE {
+                break;
+            }
+            if event_id == MPV_EVENT_VIDEO_RECONFIG || event_id == MPV_EVENT_PLAYBACK_RESTART {
+                let signal_ref = unsafe { &*signal_ptr };
+                signal_ref.dirty.store(true, Ordering::Release);
+            } else if event_id == MPV_EVENT_END_FILE {
+                let err_code = unsafe { (*ev).error };
+                if err_code < 0 {
+                    if let Ok(mut guard) = state.lock() {
+                        guard.error = Some(format!("Ошибка потока mpv ({err_code})"));
+                    }
+                }
             }
         }
 

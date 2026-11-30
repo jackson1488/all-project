@@ -182,6 +182,18 @@ impl PosterCache {
             Some(handle) => {
                 entry.state = PosterState::Ready;
                 entry.handle = Some(handle);
+                if self.entries.len() > 120 {
+                    let drop_keys: Vec<String> = self
+                        .entries
+                        .iter()
+                        .filter(|(k, e)| k.as_str() != key && e.state != PosterState::Loading)
+                        .take(self.entries.len() - 120)
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for k in drop_keys {
+                        self.entries.remove(&k);
+                    }
+                }
                 true
             }
             None => {
@@ -221,10 +233,15 @@ impl PosterCache {
     }
 }
 
-/// Decodes poster bytes into an iced handle of RGBA pixels.
+/// Decodes poster bytes into a downscaled iced handle of RGBA pixels (keeps RAM low).
 fn decode(bytes: &[u8]) -> Option<Handle> {
     let decoded = ::image::load_from_memory(bytes).ok()?;
-    let rgba = decoded.to_rgba8();
+    let resized = if decoded.width() > 240 || decoded.height() > 340 {
+        decoded.resize(240, 340, ::image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let rgba = resized.to_rgba8();
     let (width, height) = rgba.dimensions();
     Some(Handle::from_rgba(width, height, rgba.into_raw()))
 }
@@ -336,6 +353,7 @@ pub fn poster_box<'a>(
     container(content)
         .width(width)
         .height(height)
+        .clip(true)
         .style(move |_: &iced::Theme| container::Style {
             text_color: Some(theme::TEXT_MUTED),
             background: Some(Background::Color(tint)),

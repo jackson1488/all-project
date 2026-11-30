@@ -46,6 +46,13 @@ pub use app::DEFAULT_WINDOW_WIDTH;
 /// тела экранов строятся для известной ширины и их [`scrollable`](iced::widget::scrollable)
 /// не пересоздается на каждый кадр — лечение мерцания, описанное в
 /// [`crate::widgets::sized_body`]. Та же подписка опрашивает часы встроенного плеера.
+fn load_window_icon() -> Option<iced::window::Icon> {
+    let bytes = include_bytes!("../assets/icon.png");
+    let decoded = ::image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = decoded.dimensions();
+    iced::window::icon::from_rgba(decoded.into_raw(), width, height).ok()
+}
+
 pub fn run() -> iced::Result {
     iced::application(WINDOW_TITLE, App::update, App::view)
         .theme(|app| app.theme())
@@ -54,6 +61,7 @@ pub fn run() -> iced::Result {
             size: iced::Size::new(DEFAULT_WINDOW_WIDTH, 860.0),
             min_size: Some(iced::Size::new(880.0, 560.0)),
             position: iced::window::Position::Centered,
+            icon: load_window_icon(),
             ..Default::default()
         })
         .run_with(App::startup)

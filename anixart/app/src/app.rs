@@ -2199,8 +2199,7 @@ impl App {
         }
         column = column.push(self.screen_body());
 
-        if self.screen == Screen::Login || (self.screen == Screen::Player && self.player.fullscreen)
-        {
+        if self.screen == Screen::Login || self.screen == Screen::Player {
             return column.into();
         }
 

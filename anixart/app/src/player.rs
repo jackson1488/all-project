@@ -661,14 +661,14 @@ fn speed_label(speed: f64) -> String {
 pub fn pip_overlay<'a>(player: &'a Player) -> Element<'a, Message> {
     let preview: Element<'a, Message> = if let Some(handle) = &player.frame {
         image(handle.clone())
-            .width(Length::Fixed(300.0))
-            .height(Length::Fixed(168.0))
+            .width(Length::Fixed(288.0))
+            .height(Length::Fixed(162.0))
             .content_fit(ContentFit::Cover)
             .into()
     } else {
-        container(text("Загрузка…").size(13).color(theme::TEXT_MUTED))
-            .width(Length::Fixed(300.0))
-            .height(Length::Fixed(168.0))
+        container(text("Загрузка…").size(12).color(theme::TEXT_MUTED))
+            .width(Length::Fixed(288.0))
+            .height(Length::Fixed(162.0))
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .style(|_| container::Style {
@@ -679,55 +679,61 @@ pub fn pip_overlay<'a>(player: &'a Player) -> Element<'a, Message> {
     };
 
     let play_icon = if player.paused { ICON_PLAY } else { ICON_PAUSE };
-    let footer = row![
-        column![
-            text(player.caption.clone()).size(12).color(theme::TEXT),
-            text(format!(
-                "{} / {}",
-                time_label(player.position),
-                time_label(player.duration)
-            ))
-            .size(11)
-            .color(theme::TEXT_MUTED),
+    let pip_controls = column![
+        row![
+            text(player.caption.clone()).size(11).color(theme::TEXT),
+            horizontal_space(),
+            button(svg_icon(ICON_FULLSCREEN, 14.0))
+                .padding([4, 6])
+                .style(theme::styles::ghost)
+                .on_press(Message::PlayerRestore),
+            button(svg_icon(ICON_STOP, 14.0))
+                .padding([4, 6])
+                .style(theme::styles::ghost)
+                .on_press(Message::PlayerStop),
         ]
-        .spacing(1)
-        .width(Length::Fill),
-        button(svg_icon(play_icon, 16.0))
-            .padding([5, 8])
-            .style(theme::styles::pill_active)
-            .on_press(Message::PlayerPauseToggle),
-        button(svg_icon(ICON_FULLSCREEN, 16.0))
-            .padding([5, 8])
-            .style(theme::styles::ghost)
-            .on_press(Message::PlayerRestore),
-        button(svg_icon(ICON_STOP, 16.0))
-            .padding([5, 8])
-            .style(theme::styles::ghost)
-            .on_press(Message::PlayerStop),
+        .spacing(4)
+        .align_y(alignment::Vertical::Center),
+        vertical_space(),
+        row![
+            horizontal_space(),
+            button(svg_icon(play_icon, 20.0))
+                .padding([8, 10])
+                .style(theme::styles::pill_active)
+                .on_press(Message::PlayerPauseToggle),
+            horizontal_space(),
+        ],
+        vertical_space(),
+        text(format!(
+            "{} / {}",
+            time_label(player.position),
+            time_label(player.duration)
+        ))
+        .size(11)
+        .color(theme::TEXT),
     ]
-    .spacing(6)
-    .align_y(alignment::Vertical::Center);
+    .padding(8)
+    .width(Length::Fixed(288.0))
+    .height(Length::Fixed(162.0));
 
-    let card = container(
-        column![
-            mouse_area(preview).on_press(Message::PlayerRestore),
-            container(footer).padding([6, 10]).width(Length::Fill),
-        ]
-        .spacing(0),
-    )
-    .width(Length::Fixed(300.0))
+    let card = container(stack![
+        mouse_area(preview).on_press(Message::PlayerRestore),
+        pip_controls,
+    ])
+    .width(Length::Fixed(288.0))
+    .height(Length::Fixed(162.0))
     .clip(true)
     .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.97))),
+        background: Some(Background::Color(Color::BLACK)),
         border: iced::Border {
             color: theme::DIVIDER,
-            width: 1.0,
-            radius: 14.0.into(),
+            width: 1.5,
+            radius: 12.0.into(),
         },
         shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.6),
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 14.0,
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.65),
+            offset: iced::Vector::new(0.0, 6.0),
+            blur_radius: 18.0,
         },
         ..Default::default()
     });
@@ -735,7 +741,7 @@ pub fn pip_overlay<'a>(player: &'a Player) -> Element<'a, Message> {
     container(card)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(16)
+        .padding(18)
         .align_x(alignment::Horizontal::Right)
         .align_y(alignment::Vertical::Bottom)
         .into()
@@ -913,82 +919,46 @@ pub fn view<'a>(
 
     let play_icon = if player.paused { ICON_PLAY } else { ICON_PAUSE };
 
-    let controls_row = row![
-        row![
-            button(
-                row![
-                    svg_icon(ICON_REPLAY_5, 16.0),
-                    widgets::button_label("5с", 13),
-                ]
-                .spacing(5)
-                .align_y(alignment::Vertical::Center),
-            )
-            .padding([8, 12])
+    let center_controls = row![
+        button(svg_icon(ICON_PREV, 22.0))
+            .padding([10, 14])
             .style(theme::styles::pill)
-            .on_press(Message::PlayerSeek(-SEEK_STEP)),
-            button(
-                row![
-                    widgets::button_label("5с", 13),
-                    svg_icon(ICON_FORWARD_5, 16.0),
-                ]
-                .spacing(5)
-                .align_y(alignment::Vertical::Center),
-            )
-            .padding([8, 12])
-            .style(theme::styles::pill)
-            .on_press(Message::PlayerSeek(SEEK_STEP)),
-        ]
-        .spacing(8)
-        .align_y(alignment::Vertical::Center),
-        horizontal_space(),
-        row![
-            button(svg_icon(ICON_PREV, 20.0))
-                .padding([8, 14])
-                .style(theme::styles::pill)
-                .on_press(Message::PlayerPrevious),
-            button(svg_icon(play_icon, 22.0))
-                .padding([8, 18])
-                .style(theme::styles::pill_active)
-                .on_press(Message::PlayerPauseToggle),
-            button(svg_icon(ICON_STOP, 18.0))
-                .padding([8, 14])
-                .style(theme::styles::pill)
-                .on_press(Message::PlayerStop),
-            button(svg_icon(ICON_NEXT, 20.0))
-                .padding([8, 14])
-                .style(theme::styles::pill)
-                .on_press(Message::PlayerNext),
-        ]
-        .spacing(10)
-        .align_y(alignment::Vertical::Center),
-        horizontal_space(),
+            .on_press(Message::PlayerPrevious),
         button(
             row![
-                svg_icon(fs_icon, 16.0),
-                widgets::button_label(
-                    if player.fullscreen {
-                        "Окно".to_owned()
-                    } else {
-                        "Полный".to_owned()
-                    },
-                    13,
-                ),
+                svg_icon(ICON_REPLAY_5, 18.0),
+                widgets::button_label("5с", 13),
             ]
-            .spacing(6)
+            .spacing(5)
             .align_y(alignment::Vertical::Center),
         )
-        .padding([8, 12])
-        .style(if player.fullscreen {
-            theme::styles::pill_active
-        } else {
-            theme::styles::pill
-        })
-        .on_press(Message::PlayerToggleFullscreen),
+        .padding([10, 14])
+        .style(theme::styles::pill)
+        .on_press(Message::PlayerSeek(-SEEK_STEP)),
+        button(svg_icon(play_icon, 28.0))
+            .padding([14, 22])
+            .style(theme::styles::pill_active)
+            .on_press(Message::PlayerPauseToggle),
+        button(
+            row![
+                widgets::button_label("5с", 13),
+                svg_icon(ICON_FORWARD_5, 18.0),
+            ]
+            .spacing(5)
+            .align_y(alignment::Vertical::Center),
+        )
+        .padding([10, 14])
+        .style(theme::styles::pill)
+        .on_press(Message::PlayerSeek(SEEK_STEP)),
+        button(svg_icon(ICON_NEXT, 22.0))
+            .padding([10, 14])
+            .style(theme::styles::pill)
+            .on_press(Message::PlayerNext),
     ]
-    .spacing(10)
+    .spacing(14)
     .align_y(alignment::Vertical::Center);
 
-    let bottom_bar = container(column![seek_row, controls_row].spacing(8))
+    let bottom_bar = container(seek_row)
         .padding([12, 18])
         .width(Length::Fill)
         .style(|_| container::Style {
@@ -1007,24 +977,36 @@ pub fn view<'a>(
         );
     }
 
-    if player.speed_open || player.menu_open {
+    let middle: Element<'a, Message> = if player.speed_open || player.menu_open {
         let popup = if player.speed_open {
             speed_popup(player)
         } else {
             quality_popup(player)
         };
-        overlay = overlay.push(
+        stack![
+            container(center_controls)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
             container(popup)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding([12, 18])
                 .align_x(alignment::Horizontal::Right)
                 .align_y(alignment::Vertical::Center),
-        );
+        ]
+        .into()
     } else {
-        overlay = overlay.push(vertical_space());
-    }
+        container(center_controls)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
+    };
 
+    overlay = overlay.push(middle);
     overlay = overlay.push(bottom_bar);
 
     stack![base_video, overlay].into()

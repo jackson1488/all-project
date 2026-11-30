@@ -774,7 +774,7 @@ mod app_tests {
         assert_eq!(reopened.token.as_deref(), Some("tok-telegram"));
         assert_eq!(reopened.screen, Screen::Feed);
         assert!(reopened.feed.paging.loading);
-        assert!(reopened.status.as_deref().unwrap().contains("telegram"));
+        assert!(reopened.status.is_none());
 
         // Выход стирает файл.
         let _ = reopened.update(Message::Logout);

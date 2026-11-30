@@ -405,7 +405,7 @@ fn run_loop(
     }
 
     set_opt(&api, ctx, "vo", "libmpv");
-    set_opt(&api, ctx, "hwdec", "auto-safe");
+    set_opt(&api, ctx, "hwdec", "no");
     set_opt(&api, ctx, "sws-scaler", "fast-bilinear");
     set_opt(&api, ctx, "vd-lavc-threads", "0");
     set_opt(&api, ctx, "demuxer-max-bytes", "16MiB");

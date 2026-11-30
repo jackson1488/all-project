@@ -240,7 +240,9 @@ pub enum Message {
     PlayerSeek(f64),
     /// Перемотка на точную секунду (ползунок).
     PlayerSeekTo(f64),
-    /// Переключить выплывающее меню сверху (качество / серии).
+    /// Показать/скрыть оверлей управления поверх видео (клик по видео).
+    PlayerToggleOverlay,
+    /// Переключить выплывающее меню качества.
     PlayerToggleMenu,
     /// Переключить меню скорости воспроизведения.
     PlayerToggleSpeed,
@@ -1207,6 +1209,14 @@ impl App {
                     player::ipc(socket, command),
                     |reply| Message::PlayerCommanded(reply.map(|_| ())),
                 )
+            }
+            Message::PlayerToggleOverlay => {
+                self.player.overlay_visible = !self.player.overlay_visible;
+                if !self.player.overlay_visible {
+                    self.player.menu_open = false;
+                    self.player.speed_open = false;
+                }
+                Task::none()
             }
             Message::PlayerToggleMenu => {
                 self.player.menu_open = !self.player.menu_open;
@@ -2189,20 +2199,22 @@ impl App {
         }
         column = column.push(self.screen_body());
 
-        if self.player.alive() && self.screen != Screen::Player && self.screen != Screen::Login {
-            column = column.push(player::mini_bar(&self.player));
-        }
-
         if self.screen == Screen::Login || (self.screen == Screen::Player && self.player.fullscreen)
         {
             return column.into();
         }
 
-        Row::new()
+        let base: Element<'_, Message> = Row::new()
             .spacing(0)
             .push(self.nav_rail())
             .push(column)
-            .into()
+            .into();
+
+        if self.player.alive() && self.screen != Screen::Player {
+            iced::widget::stack![base, player::pip_overlay(&self.player)].into()
+        } else {
+            base
+        }
     }
 }
 

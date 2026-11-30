@@ -37,8 +37,8 @@ use std::time::Duration;
 
 use anixart_parsers::ParsedVideo;
 use iced::widget::{
-    button, column, container, horizontal_space, image, row, scrollable, slider, svg, text,
-    Column, Row,
+    button, column, container, horizontal_space, image, mouse_area, row, slider, stack, svg, text,
+    vertical_space, Column, Row,
 };
 use iced::{alignment, Background, Color, ContentFit, Element, Length};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -109,7 +109,9 @@ pub struct Player {
     pub video: Option<ParsedVideo>,
     /// Выбранное качество (`360p`..`1080p`), чтобы не терять список при переключении.
     pub current_quality: Option<String>,
-    /// Открыто ли верхнее выплывающее меню (качество / серии).
+    /// Видна ли наложенная поверх видео панель управления (переключается кликом).
+    pub overlay_visible: bool,
+    /// Открыто ли всплывающее меню качества (`360p`..`1080p`).
     pub menu_open: bool,
     /// Открыто ли меню скорости воспроизведения (`0.5x`..`2x`).
     pub speed_open: bool,
@@ -235,6 +237,7 @@ impl Player {
         self.duration = 0.0;
         self.speed = 1.0;
         self.speed_open = false;
+        self.overlay_visible = true;
         self.last_error = None;
         Ok(())
     }
@@ -654,31 +657,31 @@ fn speed_label(speed: f64) -> String {
     }
 }
 
-/// Компактная плавающая полоса внизу, когда плеер свёрнут для просмотра других разделов.
-pub fn mini_bar<'a>(player: &'a Player) -> Element<'a, Message> {
-    let thumb: Element<'a, Message> = if let Some(handle) = &player.frame {
+/// Плавающее мини-окно (картинка в картинке) в правом нижнем углу поверх других разделов.
+pub fn pip_overlay<'a>(player: &'a Player) -> Element<'a, Message> {
+    let preview: Element<'a, Message> = if let Some(handle) = &player.frame {
         image(handle.clone())
-            .width(Length::Fixed(64.0))
-            .height(Length::Fixed(36.0))
+            .width(Length::Fixed(300.0))
+            .height(Length::Fixed(168.0))
             .content_fit(ContentFit::Cover)
             .into()
     } else {
-        container(text("").size(10))
-            .width(Length::Fixed(64.0))
-            .height(Length::Fixed(36.0))
+        container(text("Загрузка…").size(13).color(theme::TEXT_MUTED))
+            .width(Length::Fixed(300.0))
+            .height(Length::Fixed(168.0))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
             .style(|_| container::Style {
                 background: Some(Background::Color(Color::BLACK)),
-                border: iced::border::rounded(6.0),
                 ..Default::default()
             })
             .into()
     };
 
     let play_icon = if player.paused { ICON_PLAY } else { ICON_PAUSE };
-    let bar = row![
-        thumb,
+    let footer = row![
         column![
-            text(player.caption.clone()).size(13).color(theme::TEXT),
+            text(player.caption.clone()).size(12).color(theme::TEXT),
             text(format!(
                 "{} / {}",
                 time_label(player.position),
@@ -687,33 +690,54 @@ pub fn mini_bar<'a>(player: &'a Player) -> Element<'a, Message> {
             .size(11)
             .color(theme::TEXT_MUTED),
         ]
-        .spacing(2)
+        .spacing(1)
         .width(Length::Fill),
-        button(svg_icon(play_icon, 18.0))
-            .padding([6, 10])
+        button(svg_icon(play_icon, 16.0))
+            .padding([5, 8])
             .style(theme::styles::pill_active)
             .on_press(Message::PlayerPauseToggle),
-        button(svg_icon(ICON_STOP, 18.0))
-            .padding([6, 10])
+        button(svg_icon(ICON_FULLSCREEN, 16.0))
+            .padding([5, 8])
+            .style(theme::styles::ghost)
+            .on_press(Message::PlayerRestore),
+        button(svg_icon(ICON_STOP, 16.0))
+            .padding([5, 8])
             .style(theme::styles::ghost)
             .on_press(Message::PlayerStop),
-        widgets::action("Открыть", Some(Message::PlayerRestore)),
     ]
-    .spacing(10)
+    .spacing(6)
     .align_y(alignment::Vertical::Center);
 
-    container(bar)
-        .padding([8, 14])
+    let card = container(
+        column![
+            mouse_area(preview).on_press(Message::PlayerRestore),
+            container(footer).padding([6, 10]).width(Length::Fill),
+        ]
+        .spacing(0),
+    )
+    .width(Length::Fixed(300.0))
+    .clip(true)
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.97))),
+        border: iced::Border {
+            color: theme::DIVIDER,
+            width: 1.0,
+            radius: 14.0.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.6),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
+        },
+        ..Default::default()
+    });
+
+    container(card)
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.98))),
-            border: iced::Border {
-                color: theme::DIVIDER,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..Default::default()
-        })
+        .height(Length::Fill)
+        .padding(16)
+        .align_x(alignment::Horizontal::Right)
+        .align_y(alignment::Vertical::Bottom)
         .into()
 }
 
@@ -813,25 +837,6 @@ pub fn view<'a>(
         ..Default::default()
     });
 
-    let mut root = Column::new().width(Length::Fill).height(Length::Fill);
-    root = root.push(top_bar);
-
-    if player.speed_open {
-        root = root.push(speed_menu(player));
-    }
-
-    if player.menu_open {
-        root = root.push(dropdown_menu(player, releases));
-    }
-
-    if let Some(error) = &player.last_error {
-        root = root.push(
-            container(widgets::muted(format!("Ошибка плеера: {error}")))
-                .padding([4, 14])
-                .width(Length::Fill),
-        );
-    }
-
     let video_area: Element<'a, Message> = if let Some(handle) = &player.frame {
         container(
             image(handle.clone())
@@ -867,18 +872,14 @@ pub fn view<'a>(
             })
             .into()
     };
-    let content_area: Element<'a, Message> = if !player.fullscreen && !releases.episodes.is_empty() {
-        row![
-            container(video_area).width(Length::Fill).height(Length::Fill),
-            side_episodes(player, releases),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    } else {
-        video_area
-    };
-    root = root.push(content_area);
+
+    let base_video: Element<'a, Message> = mouse_area(video_area)
+        .on_press(Message::PlayerToggleOverlay)
+        .into();
+
+    if !player.overlay_visible {
+        return base_video;
+    }
 
     let duration = if player.duration > 0.0 {
         player.duration as f32
@@ -988,165 +989,98 @@ pub fn view<'a>(
     .align_y(alignment::Vertical::Center);
 
     let bottom_bar = container(column![seek_row, controls_row].spacing(8))
-        .padding([10, 16])
+        .padding([12, 18])
         .width(Length::Fill)
         .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgba(0.08, 0.08, 0.10, 0.94))),
+            background: Some(Background::Color(Color::from_rgba(0.05, 0.05, 0.07, 0.72))),
             ..Default::default()
         });
 
-    root.push(bottom_bar).into()
-}
+    let mut overlay = Column::new().width(Length::Fill).height(Length::Fill);
+    overlay = overlay.push(top_bar);
 
-fn speed_menu<'a>(player: &'a Player) -> Element<'a, Message> {
-    const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-    let pills = SPEEDS.into_iter().fold(Row::new().spacing(8), |r, spd| {
-        let active = (player.speed - spd).abs() < 0.01;
-        r.push(widgets::pill(
-            speed_label(spd),
-            active,
-            Message::PlayerSpeed(spd),
-        ))
-    });
-    container(
-        row![widgets::muted("Скорость:".to_owned()), pills.wrap()]
-            .spacing(10)
-            .align_y(alignment::Vertical::Center),
-    )
-    .padding([8, 14])
-    .width(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.96))),
-        ..Default::default()
-    })
-    .into()
-}
+    if let Some(error) = &player.last_error {
+        overlay = overlay.push(
+            container(widgets::muted(format!("Ошибка плеера: {error}")))
+                .padding([4, 14])
+                .width(Length::Fill),
+        );
+    }
 
-/// Боковая панель серий справа в компактном режиме.
-fn side_episodes<'a>(player: &'a Player, releases: &'a ReleaseView) -> Element<'a, Message> {
-    let waiting = releases.pending.is_some();
-    let list = releases
-        .ordered_episodes()
-        .into_iter()
-        .fold(Column::new().spacing(6), |col, index| {
-            let ep = &releases.episodes[index];
-            let current = player.episode == Some(index);
-            let num = if ep.position > 0 {
-                ep.position
-            } else {
-                (index + 1) as i32
-            };
-            let title = ep
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("{num}. {s}"))
-                .unwrap_or_else(|| format!("Серия {num}"));
-            let pill = button(widgets::button_label(title, 13))
+    if player.speed_open || player.menu_open {
+        let popup = if player.speed_open {
+            speed_popup(player)
+        } else {
+            quality_popup(player)
+        };
+        overlay = overlay.push(
+            container(popup)
                 .width(Length::Fill)
-                .padding([8, 12])
-                .style(if current {
+                .height(Length::Fill)
+                .padding([12, 18])
+                .align_x(alignment::Horizontal::Right)
+                .align_y(alignment::Vertical::Center),
+        );
+    } else {
+        overlay = overlay.push(vertical_space());
+    }
+
+    overlay = overlay.push(bottom_bar);
+
+    stack![base_video, overlay].into()
+}
+
+fn speed_popup<'a>(player: &'a Player) -> Element<'a, Message> {
+    const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+    let col = SPEEDS.into_iter().fold(Column::new().spacing(4), |c, spd| {
+        let active = (player.speed - spd).abs() < 0.01;
+        c.push(
+            button(widgets::button_label(speed_label(spd), 14))
+                .width(Length::Fill)
+                .padding([8, 14])
+                .style(if active {
                     theme::styles::pill_active
                 } else {
-                    theme::styles::pill
-                });
-            let pill = if !waiting && !current {
-                pill.on_press(Message::PlayEpisode(index))
-            } else {
-                pill
-            };
-            col.push(pill)
-        });
-
-    container(
-        column![
-            text(format!("Серии · {}", releases.episodes.len()))
-                .size(14)
-                .color(theme::TEXT_MUTED),
-            scrollable(list)
-                .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::new().width(4).scroller_width(4),
-                ))
-                .height(Length::Fill),
-        ]
-        .spacing(8),
-    )
-    .width(Length::Fixed(260.0))
-    .height(Length::Fill)
-    .padding(12)
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.10, 0.10, 0.12, 0.96))),
-        ..Default::default()
-    })
-    .into()
+                    theme::styles::ghost
+                })
+                .on_press(Message::PlayerSpeed(spd)),
+        )
+    });
+    container(col)
+        .width(Length::Fixed(140.0))
+        .padding(8)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.12, 0.12, 0.13, 0.94))),
+            border: iced::border::rounded(14.0),
+            ..Default::default()
+        })
+        .into()
 }
 
-/// Выплывающее меню сверху: переключение качества (360p..1080p) и быстрый выбор серии.
-fn dropdown_menu<'a>(player: &'a Player, releases: &'a ReleaseView) -> Element<'a, Message> {
-    let mut panel = Column::new().spacing(10);
-
+fn quality_popup<'a>(player: &'a Player) -> Element<'a, Message> {
+    let mut col = Column::new().spacing(4);
     if let Some(video) = &player.video {
-        let qualities = quality_list(video);
-        if !qualities.is_empty() {
-            let pills = qualities.into_iter().fold(Row::new().spacing(8), |r, q| {
-                let active = is_current_quality(player, video, &q);
-                r.push(widgets::pill(q.clone(), active, Message::PlayerQuality(q)))
-            });
-            panel = panel.push(
-                row![widgets::muted("Качество:".to_owned()), pills.wrap()]
-                    .spacing(10)
-                    .align_y(alignment::Vertical::Center),
+        for q in quality_list(video) {
+            let active = is_current_quality(player, video, &q);
+            col = col.push(
+                button(widgets::button_label(q.clone(), 14))
+                    .width(Length::Fill)
+                    .padding([8, 14])
+                    .style(if active {
+                        theme::styles::pill_active
+                    } else {
+                        theme::styles::ghost
+                    })
+                    .on_press(Message::PlayerQuality(q)),
             );
         }
     }
-
-    if !releases.episodes.is_empty() {
-        let waiting = releases.pending.is_some();
-        let ep_pills = releases.ordered_episodes().into_iter().fold(
-            Row::new().spacing(6),
-            |r, index| {
-                let ep = &releases.episodes[index];
-                let current = player.episode == Some(index);
-                let label = if ep.position > 0 {
-                    format!("{}", ep.position)
-                } else {
-                    format!("{}", index + 1)
-                };
-                let pill = button(widgets::button_label(label, 13))
-                    .padding([5, 11])
-                    .style(if current {
-                        theme::styles::pill_active
-                    } else {
-                        theme::styles::pill
-                    });
-                let pill = if !waiting && !current {
-                    pill.on_press(Message::PlayEpisode(index))
-                } else {
-                    pill
-                };
-                r.push(pill)
-            },
-        );
-        panel = panel.push(
-            row![
-                widgets::muted("Серии:".to_owned()),
-                scrollable(ep_pills)
-                    .direction(scrollable::Direction::Horizontal(
-                        scrollable::Scrollbar::new().width(4).scroller_width(4),
-                    ))
-                    .width(Length::Fill),
-            ]
-            .spacing(10)
-            .align_y(alignment::Vertical::Center),
-        );
-    }
-
-    container(panel)
-        .padding([10, 14])
-        .width(Length::Fill)
+    container(col)
+        .width(Length::Fixed(130.0))
+        .padding(8)
         .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgba(0.11, 0.11, 0.14, 0.96))),
+            background: Some(Background::Color(Color::from_rgba(0.12, 0.12, 0.13, 0.94))),
+            border: iced::border::rounded(14.0),
             ..Default::default()
         })
         .into()

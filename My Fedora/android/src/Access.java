@@ -227,7 +227,17 @@ final class Access {
             .setPositiveButton("Разрешить",(d,w)->biometric(secret))
             .setNegativeButton("Позже",(d,w)->skipBiometrics(secret))
             .create();
-        dialog.setOnCancelListener(d->skipBiometrics(secret));dialog.show();
+        dialog.setOnCancelListener(d->skipBiometrics(secret));
+        dialog.setOnDismissListener(d->a.blurBehind(gate,false));
+        a.blurBehind(gate,true);
+        dialog.show();
+        if(android.os.Build.VERSION.SDK_INT>=31){
+            Window window=dialog.getWindow();
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            WindowManager.LayoutParams attributes=window.getAttributes();
+            attributes.setBlurBehindRadius(d(14));
+            window.setAttributes(attributes);
+        }
     }
     void setupFailed(String message){show(1);error(message);}
     void skipBiometrics(byte[] secret){Arrays.fill(secret,(byte)0);opened();}

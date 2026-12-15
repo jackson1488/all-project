@@ -12,7 +12,7 @@ final class Scanner extends FrameLayout implements TextureView.SurfaceTextureLis
     Camera camera;
     TextureView preview;
     FrameLayout sheet;
-    boolean shooting;
+    boolean shooting, closing;
     int d(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     LayoutParams params(int width,int height,int gravity,int bottom){
         LayoutParams p=new LayoutParams(width,height,gravity);p.bottomMargin=d(bottom);return p;
@@ -89,8 +89,15 @@ final class Scanner extends FrameLayout implements TextureView.SurfaceTextureLis
     }
     void close(){if(camera!=null){camera.release();camera=null;}}
     void dismiss(){
-        close();if(a.scanner==this)a.scanner=null;
-        sheet.animate().translationY(getHeight()).setDuration(190).withEndAction(()->a.frame.removeView(this)).start();
+        if(closing)return;
+        closing=true;close();
+        sheet.animate().translationY(getHeight()).setDuration(190).withEndAction(()->{
+            a.frame.removeView(this);
+            if(a.scanner==this){
+                a.scanner=null;
+                a.blurBehind(a.web,false);
+            }
+        }).start();
     }
     public boolean onSurfaceTextureDestroyed(SurfaceTexture s){close();return true;}
     public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}

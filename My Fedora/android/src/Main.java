@@ -88,10 +88,15 @@ public class Main extends Activity {
         picking=true;
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),3);
     }
+    void blurBehind(View view,boolean show){
+        if(Build.VERSION.SDK_INT<31)return;
+        float radius=12*getResources().getDisplayMetrics().density;
+        view.setRenderEffect(show?RenderEffect.createBlurEffect(radius,radius,Shader.TileMode.CLAMP):null);
+    }
     void capture(){
         if(!access.enabled||scanner!=null)return;
         if(checkSelfPermission(android.Manifest.permission.CAMERA)!=0){requestPermissions(new String[]{android.Manifest.permission.CAMERA},4);return;}
-        scanner=new Scanner(this);frame.addView(scanner);
+        scanner=new Scanner(this);frame.addView(scanner);blurBehind(web,true);
     }
     public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
         super.onRequestPermissionsResult(code,permissions,result);

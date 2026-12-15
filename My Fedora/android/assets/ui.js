@@ -44,6 +44,7 @@ let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=fals
 const nameMap={home:'My Fedora',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',settings:'Настройки',threads:'История чатов'};
 function lockUI(){unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
 function loggedIn(){unlocked=true;go('home')}
+function connectionReady(){if(unlocked&&['home','tasks','apps','files'].includes(screen))go(screen)}
 function backPage(){
  if($('dialog').open)return $('dialog').close();
  if(screen==='files'&&path.length){path.pop();return go('files')}
@@ -66,7 +67,7 @@ function item(parent,name,desc,icon){
 async function settings(){
  const id=rev,p=await request('profile');if(rev!==id)return;
  el('h2',main,'Подключение');
- item(main,p.user+'@'+p.host,'SSH · порт 22','link');
+ item(main,'Фёдор','SSH · порт 22','link');
  btn(main,'Изменить подключение',()=>request('configure'),'wide');
  el('h2',main,'Безопасность');
  item(main,'Биометрия',p.bio?'Включена':'Включи при настройке SSH','shield');
@@ -75,7 +76,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.0');
+ el('small',main,'My Fedora  ·  0.4.1');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});

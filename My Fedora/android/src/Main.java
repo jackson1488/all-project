@@ -34,6 +34,8 @@ public class Main extends Activity {
 
     public void onCreate(Bundle b){
         super.onCreate(b);
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);
+        setTaskDescription(new ActivityManager.TaskDescription("My Fedora",null,0xff211431));
         pages=new File(getFilesDir(),"scans"); pages.mkdirs();
         prefs=getSharedPreferences("local",MODE_PRIVATE);
         if(b!=null)exportId=b.getString("pdf");
@@ -186,9 +188,11 @@ public class Main extends Activity {
             runOnUiThread(()->{
                 if(isDestroyed()||!foreground||ticket!=access.attempt){live.disconnect();if(secret!=null)Arrays.fill(secret,(byte)0);return;}
                 logout();ssh=live;
-                if(app!=null||enroll||!address.equals(prefs.getString("host",""))||!name.equals(prefs.getString("user",""))||!pin.equals(prefs.getString("pin","")))access.clearBio();
-                prefs.edit().putString("host",address).putString("user",name).putString("pin",pin).apply();
-                if(enroll)access.biometric(secret);else access.opened();
+                if(app!=null){
+                    access.clearBio();
+                    prefs.edit().remove("host").remove("user").remove("pin").apply();
+                }
+                if(enroll)access.offerBiometrics(secret);else if(access.enabled)js("connectionReady()");else access.opened();
             });
         }catch(Exception e){
             if(session!=null)session.disconnect();
@@ -196,8 +200,8 @@ public class Main extends Activity {
             String msg=cause.contains("auth fail")?"Проверь пароль и имя пользователя.":cause.contains("hostkey")||cause.contains("host key")?"Отпечаток не совпадает. Проверь ноутбук.":"Нет подключения. Проверь адрес и сеть.";
             runOnUiThread(()->{
                 if(ticket!=access.attempt)return;
-                if(app==null&&foreground){access.opened();notice(msg+" Доступен локальный архив.");}
-                else access.error(msg);
+                if(app==null&&foreground){if(!access.enabled)access.opened();notice(msg+" Доступен локальный архив.");}
+                else access.setupFailed(msg);
             });
         }finally{Arrays.fill(password,(byte)0);if(app!=null)Arrays.fill(app,(char)0);}
     }
@@ -232,7 +236,7 @@ public class Main extends Activity {
                 case "logout":runOnUiThread(Main.this::lock);break;
                 case "configure":runOnUiThread(()->{lock();access.mode(true);});break;
                 case "forgetBio":access.clearBio();break;
-                case "profile":return out.put("host",prefs.getString("host","")).put("user",prefs.getString("user","")).put("bio",prefs.contains("sealed"));
+                case "profile":return out.put("bio",prefs.contains("sealed"));
                 case "archive":case "threads":case "openThread":case "saveThread":return library.query(q);
                 case "preview":
                     ByteArrayOutputStream buf=new ByteArrayOutputStream();

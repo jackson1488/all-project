@@ -1,0 +1,6 @@
+<resources>
+    <style name="FedoraTheme" parent="FedoraBase">
+        <item name="android:windowSplashScreenBackground">#100D19</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launcher</item>
+    </style>
+</resources>

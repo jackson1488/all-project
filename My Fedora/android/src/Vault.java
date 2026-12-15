@@ -18,6 +18,7 @@ final class Vault {
     Vault(SQLiteDatabase storage){
         db=storage;
         db.execSQL("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, host TEXT, user TEXT, pin TEXT, salt BLOB, sealed BLOB)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS secure_profile(id INTEGER PRIMARY KEY, config BLOB, salt BLOB, sealed BLOB, digits INTEGER)");
     }
     private SecretKey device(boolean create)throws Exception{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
@@ -47,17 +48,37 @@ final class Vault {
     }
     void save(String host,String user,String pin,byte[] password,char[] app)throws Exception{
         byte[] salt=new byte[24];new SecureRandom().nextBytes(salt);
+        int digits=app.length;
         byte[] ctx=(host+"|"+user+"|"+pin).getBytes(StandardCharsets.UTF_8);
+        byte[] config=box(true,device(true),ctx,new byte[0]);
         byte[] data=box(true,device(true),box(true,derive(app,salt),password,ctx),ctx);
-        db.execSQL("INSERT OR REPLACE INTO profile VALUES (1,?,?,?,?,?)",new Object[]{host,user,pin,salt,data});
+        db.beginTransaction();
+        try{
+            db.execSQL("INSERT OR REPLACE INTO secure_profile VALUES (1,?,?,?,?)",new Object[]{config,salt,data,digits});
+            db.execSQL("DELETE FROM profile WHERE id=1");
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    int codeLength(){
+        try(Cursor c=db.rawQuery("SELECT digits FROM secure_profile WHERE id=1",null)){
+            return c.moveToFirst()?c.getInt(0):0;
+        }
     }
     String[] profile(){
+        try(Cursor c=db.rawQuery("SELECT config FROM secure_profile WHERE id=1",null)){
+            if(c.moveToFirst()){
+                byte[] config=box(false,device(false),c.getBlob(0),new byte[0]);
+                try{return new String(config,StandardCharsets.UTF_8).split("\\|",-1);}
+                finally{Arrays.fill(config,(byte)0);}
+            }
+        }catch(Exception e){return null;}
         try(Cursor c=db.rawQuery("SELECT host,user,pin FROM profile WHERE id=1",null)){
             return c.moveToFirst()?new String[]{c.getString(0),c.getString(1),c.getString(2)}:null;
         }
     }
     byte[] open(char[] app,String[] profile)throws Exception{
-        try(Cursor c=db.rawQuery("SELECT salt,sealed FROM profile WHERE id=1",null)){
+        String table=codeLength()>0?"secure_profile":"profile";
+        try(Cursor c=db.rawQuery("SELECT salt,sealed FROM "+table+" WHERE id=1",null)){
             if(!c.moveToFirst())throw new java.security.KeyException();
             byte[] ctx=String.join("|",profile).getBytes(StandardCharsets.UTF_8);
             return box(false,derive(app,c.getBlob(0)),box(false,device(false),c.getBlob(1),ctx),ctx);

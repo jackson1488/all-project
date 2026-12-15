@@ -86,3 +86,10 @@ img{width:100%;max-height:48vh;object-fit:contain;border-radius:16px}
 .wait{animation:pulse 1s infinite}.bubble{white-space:pre-wrap;user-select:text}.user{background:#502686;margin-left:12%}
 @media(max-width:360px){nav{width:98%}nav button{font-size:9px}.item{gap:8px}.chart b{font-size:18px}.item button{font-size:12px;padding:8px 11px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+header,nav,.tools{
+  background:rgba(21,13,34,.74);
+  -webkit-backdrop-filter:blur(24px) saturate(145%);
+  backdrop-filter:blur(24px) saturate(145%);
+}
+header{border-bottom-color:transparent}
+.tools{border-bottom:1px solid #ffffff10}

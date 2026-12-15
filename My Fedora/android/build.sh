@@ -8,7 +8,9 @@ cd build
 rm -rf classes dex
 mkdir classes dex
 if [ ! -f jsch.jar ]; then
- curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/com/github/mwiede/jsch/0.2.25/jsch-0.2.25.jar -o jsch.jar
+ artifact=com/github/mwiede/jsch/0.2.25/jsch-0.2.25.jar
+ curl -fsSL --retry 2 --max-time 45 "https://maven-central.storage-download.googleapis.com/maven2/$artifact" -o jsch.jar ||
+   curl -fsSL --retry 3 --max-time 45 "https://repo.maven.apache.org/maven2/$artifact" -o jsch.jar
 fi
 echo "069a4e86fe1e5dbfe7bb504a6e4f973659898933e560e6649ae40da8c7070d1c  jsch.jar" | sha256sum -c -
 cp jsch.jar base.jar

@@ -48,7 +48,6 @@ public class Main extends Activity {
             return i.consumeSystemWindowInsets();
         });
         frame.addView(web);setContentView(frame);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         library=new Library(this);access=new Access(this,frame);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -157,6 +156,14 @@ public class Main extends Activity {
         super.onStop();foreground=false;
         if(scanner!=null)scanner.dismiss();
         if(!picking)lock();
+    }
+    void protectScreen(boolean locked){
+        if(locked)getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        frame.post(()->{if(foreground&&!isFinishing())access.promptOnResume();});
     }
     void lock(){access.lock();logout();js("lockUI()");}
     void connect(String address,String name,String pin,byte[] password,boolean enroll,char[] app,int ticket){

@@ -20,7 +20,10 @@ final class Access {
     final LinearLayout stack;
     final EditText host,user,pin,password,legacy;
     final Vault vault;
-    final LinearLayout setupForm,keypad;
+    final LinearLayout setupForm,keypad,biometricOffer;
+    final View spacer;
+    byte[] enrollmentSecret;
+    boolean autoPrompted;
     final TextView hint,heading,dots;
     final Button next,legacySubmit,back;
     final View[] keys=new View[12];
@@ -61,13 +64,14 @@ final class Access {
         b.setBackground(bg(0xffc9a7ff,26));b.setTextColor(0xff230e40);b.setMinHeight(d(52));return b;
     }
     Access(Main activity,FrameLayout root){
-        a=activity;vault=new Vault(a.library.db);gate=new ScrollView(a);gate.setFillViewport(true);gate.setBackgroundColor(0xff100d19);
-        stack=new LinearLayout(a);stack.setOrientation(LinearLayout.VERTICAL);stack.setPadding(d(26),d(30),d(26),d(36));
+        a=activity;vault=new Vault(a.library.db);gate=new ScrollView(a);gate.setFillViewport(true);gate.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xff140d20,0xff100d19,0xff25133b}));
+        stack=new LinearLayout(a);stack.setOrientation(LinearLayout.VERTICAL);stack.setPadding(d(22),d(33),d(22),d(24));
         gate.addView(stack);root.addView(gate);
         ImageView icon=new ImageView(a);
         icon.setImageDrawable(a.getApplicationInfo().loadIcon(a.getPackageManager()));
         icon.setBackground(bg(0xff382256,22));icon.setClipToOutline(true);
-        LinearLayout.LayoutParams image=new LinearLayout.LayoutParams(d(76),d(76));
+        LinearLayout.LayoutParams image=new LinearLayout.LayoutParams(d(86),d(86));
         image.gravity=Gravity.CENTER_HORIZONTAL;image.bottomMargin=d(16);stack.addView(icon,image);
         heading=text("Введите пароль",26,Color.WHITE,0);
         heading.setGravity(Gravity.CENTER);
@@ -82,9 +86,14 @@ final class Access {
             legacy.getText().getChars(0,old.length,old,0);legacy.getText().clear();
             if(old.length>0)localLogin(old);
         });
-        dots=text("",23,0xffc9a7ff,8);dots.setGravity(Gravity.CENTER);
+        spacer=new View(a);
+        stack.addView(spacer,new LinearLayout.LayoutParams(1,0,1));
+        dots=text("",24,0xffc9a7ff,8);dots.setGravity(Gravity.CENTER);
         dots.setMinHeight(d(39));dots.setMaxLines(1);
         keypad=add(new LinearLayout(a),2);keypad.setOrientation(LinearLayout.VERTICAL);
+        keypad.setPadding(0,0,0,d(13));
+        int widthDp=a.getResources().getConfiguration().screenWidthDp;
+        int keyWidth=Math.min(108,Math.max(62,(widthDp-80)/3));
         String[] labels={"1","2","3","4","5","6","7","8","9","⌫","0","✓"};
         for(int row=0;row<4;row++){
             LinearLayout line=new LinearLayout(a);line.setGravity(Gravity.CENTER);
@@ -94,10 +103,10 @@ final class Access {
                 Button key=new Button(a);key.setAllCaps(false);key.setText(labels[k]);
                 key.setTextSize(25);key.setTextColor(Color.WHITE);
                 android.graphics.drawable.RippleDrawable ripple=new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x559d65ed),bg(0xff241b34,40),null);
+                    android.content.res.ColorStateList.valueOf(0x559d65ed),matteKey(false),null);
                 key.setBackground(ripple);
-                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(d(68),d(56));
-                size.setMargins(d(7),d(5),d(7),d(5));line.addView(key,size);
+                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(d(keyWidth),d(72));
+                size.setMargins(d(6),d(5),d(6),d(5));line.addView(key,size);
                 keys[k]=key;key.setOnClickListener(v->press(k));
                 if(k==9)key.setContentDescription("Стереть цифру");
             }
@@ -105,7 +114,32 @@ final class Access {
         back=button("Назад");
         back.setBackgroundColor(Color.TRANSPARENT);back.setTextColor(0xffc9a7ff);
         back.setOnClickListener(v->{clearPending();show(vault.profile()==null?1:0);});
+        biometricOffer=add(new LinearLayout(a),0);
+        biometricOffer.setOrientation(LinearLayout.VERTICAL);
+        Button allow=button("Разрешить отпечаток");
+        Button later=button("Позже");
+        stack.removeView(allow);stack.removeView(later);
+        biometricOffer.addView(allow,new LinearLayout.LayoutParams(-1,d(58)));
+        LinearLayout.LayoutParams laterLayout=new LinearLayout.LayoutParams(-1,d(58));
+        laterLayout.topMargin=d(8);biometricOffer.addView(later,laterLayout);
+        later.setBackgroundColor(Color.TRANSPARENT);later.setTextColor(0xffdac1ff);
+        allow.setOnClickListener(v->{
+            byte[] secret=enrollmentSecret;
+            if(secret==null)return;
+            enrollmentSecret=null;
+            biometric(secret);
+        });
+        later.setOnClickListener(v->{
+            if(enrollmentSecret!=null)Arrays.fill(enrollmentSecret,(byte)0);
+            enrollmentSecret=null;opened();
+        });
         lock();
+    }
+    GradientDrawable matteKey(boolean highlighted){
+        int[] colors=highlighted?new int[]{0xff543473,0xff38264c}:new int[]{0xff392b4a,0xff261d34};
+        GradientDrawable fill=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);
+        fill.setCornerRadius(d(30));
+        return fill;
     }
     EditText profileField(String label,String key){
         TextView title=new TextView(a);title.setText(label);title.setTextColor(0xffc4b5db);
@@ -186,22 +220,26 @@ final class Access {
     void show(int screen){
         stage=screen;clearDigits();hint.setText("");
         boolean old=screen==0&&vault.codeLength()==0;
+        boolean code=screen!=1&&screen!=4&&!old;
+        spacer.setVisibility(screen==1?View.GONE:View.VISIBLE);
+        biometricOffer.setVisibility(screen==4?View.VISIBLE:View.GONE);
         setupForm.setVisibility(screen==1?View.VISIBLE:View.GONE);
         next.setVisibility(screen==1?View.VISIBLE:View.GONE);
-        dots.setVisibility(screen!=1&&!old?View.VISIBLE:View.GONE);
-        keypad.setVisibility(screen!=1&&!old?View.VISIBLE:View.GONE);
+        dots.setVisibility(code?View.VISIBLE:View.GONE);
+        keypad.setVisibility(code?View.VISIBLE:View.GONE);
         legacy.setVisibility(old?View.VISIBLE:View.GONE);
         legacySubmit.setVisibility(old?View.VISIBLE:View.GONE);
-        back.setVisibility(screen>=2||(screen==1&&vault.profile()!=null)?View.VISIBLE:View.GONE);
-        heading.setText(new String[]{"Введите пароль","Фёдор","Создайте код","Повторите код"}[screen]);
+        back.setVisibility((screen==2||screen==3)||(screen==1&&vault.profile()!=null)?View.VISIBLE:View.GONE);
+        heading.setText(new String[]{"Введите пароль","Фёдор","Создайте код","Повторите код","Вход по отпечатку"}[screen]);
         if(screen==1)hint.setText("Настройка SSH");
+        if(screen==4)hint.setText("Используйте отпечаток пальца для входа в My Fedora.");
         Button right=(Button)keys[11];
         boolean bio=a.prefs.contains("sealed");
         right.setVisibility(screen!=0||bio?View.VISIBLE:View.INVISIBLE);
         right.setText(screen==0?"":"✓");
         right.setCompoundDrawablesWithIntrinsicBounds(0,0,0,0);
-        if(screen==0&&bio)right.setBackground(new Fingerprint(a,bg(0xff241b34,40)));
-        else right.setBackground(bg(0xff382256,40));
+        if(screen==0&&bio)right.setBackground(new Fingerprint(a,matteKey(true)));
+        else right.setBackground(matteKey(true));
         right.setContentDescription(screen==0?"Войти по отпечатку":"Подтвердить код");
         busy(false);gate.scrollTo(0,0);
     }
@@ -212,7 +250,9 @@ final class Access {
     }
     void error(String message){busy(false);hint.setText(message);}
     void lock(){
-        enabled=false;attempt++;if(signal!=null)signal.cancel();
+        enabled=false;attempt++;autoPrompted=false;if(signal!=null)signal.cancel();
+        if(enrollmentSecret!=null){Arrays.fill(enrollmentSecret,(byte)0);enrollmentSecret=null;}
+        a.protectScreen(true);
         a.web.setVisibility(View.INVISIBLE);gate.setVisibility(View.VISIBLE);password.getText().clear();legacy.getText().clear();
         mode(vault.profile()==null);
     }
@@ -221,29 +261,19 @@ final class Access {
         a.pool.execute(()->a.connect(addr,name,fp,pass,enroll,null,ticket));
     }
     void offerBiometrics(byte[] secret){
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(a)
-            .setTitle("Разрешить вход по отпечатку?")
-            .setMessage("Для входа в My Fedora можно использовать отпечаток пальца.")
-            .setPositiveButton("Разрешить",(d,w)->biometric(secret))
-            .setNegativeButton("Позже",(d,w)->skipBiometrics(secret))
-            .create();
-        dialog.setOnCancelListener(d->skipBiometrics(secret));
-        dialog.setOnDismissListener(d->a.blurBehind(gate,false));
-        a.blurBehind(gate,true);
-        dialog.show();
-        if(android.os.Build.VERSION.SDK_INT>=31){
-            Window window=dialog.getWindow();
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-            WindowManager.LayoutParams attributes=window.getAttributes();
-            attributes.setBlurBehindRadius(d(14));
-            window.setAttributes(attributes);
+        enrollmentSecret=secret;
+        show(4);
+    }
+    void promptOnResume(){
+        if(!enabled&&stage==0&&!autoPrompted&&a.prefs.contains("sealed")){
+            autoPrompted=true;
+            biometric(null);
         }
     }
     void setupFailed(String message){show(1);error(message);}
-    void skipBiometrics(byte[] secret){Arrays.fill(secret,(byte)0);opened();}
     void opened(){
         if(!a.foreground)return;
-        enabled=true;busy(false);gate.setVisibility(View.GONE);a.web.setVisibility(View.VISIBLE);
+        enabled=true;busy(false);gate.setVisibility(View.GONE);a.web.setVisibility(View.VISIBLE);a.protectScreen(false);
         ((android.view.inputmethod.InputMethodManager)a.getSystemService("input_method")).hideSoftInputFromWindow(gate.getWindowToken(),0);
         a.js("loggedIn()");
         if(a.pending!=null){a.js("showScan('"+a.pending+"')");a.pending=null;}
@@ -257,6 +287,7 @@ final class Access {
     }
     void biometric(byte[] enroll){
         boolean setup=enroll!=null;
+        autoPrompted=true;
         int ticket=attempt;
         try{
             KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);

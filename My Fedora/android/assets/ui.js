@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s), main=$('main'), nav=$('nav');
 const paths={
  gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
- back:'M20 12H4m7-7-7 7 7 7',arrow:'M9 5l7 7-7 7',code:'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
+ code:'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
  desktop:'M2 4h20v13H2z M12 17v4 M7 21h10',
  route:'M5 6v12M5 12c10 0 5-6 14-6M5 12c10 0 5 6 14 6 M16 3l3 3-3 3 M16 15l3 3-3 3',
  shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6z M8 12l3 3 5-6',
@@ -52,7 +52,7 @@ function backPage(){
  go(({archive:'files',threads:'chat'})[screen]||'home');
 }
 $('#settings').innerHTML=svg('gear');$('#settings').onclick=()=>go('settings');
-$('#back').innerHTML=svg('back');$('#back').onclick=backPage;
+$('#back').textContent='Назад';$('#back').onclick=backPage;
 function reset(key,title){
  rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
@@ -76,7 +76,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.2');
+ el('small',main,'My Fedora  ·  0.4.3');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -180,7 +180,7 @@ function monitor(){
  const card=el('section',main,'','monitor');
  const head=el('div',card,'','monitorTitle');el('b',head,screen==='home'?'Диспетчер задач':'Производительность');
  if(screen==='home'){
-  head.insertAdjacentHTML('beforeend',svg('arrow'));card.tabIndex=0;card.setAttribute('role','button');card.onclick=()=>go('tasks');
+  card.tabIndex=0;card.setAttribute('role','button');card.onclick=()=>go('tasks');
   card.onkeydown=e=>{if(e.key==='Enter')go('tasks')};
   const gauges=el('div',card,'','rings');
   for(const [key,label] of [['cpu','CPU'],['ram','RAM'],['space','Диск занят']]){

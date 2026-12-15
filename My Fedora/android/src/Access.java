@@ -20,9 +20,8 @@ final class Access {
     final LinearLayout stack;
     final EditText host,user,pin,password,legacy;
     final Vault vault;
-    final LinearLayout setupForm,keypad,biometricOffer;
+    final LinearLayout setupForm,keypad;
     final View spacer;
-    byte[] enrollmentSecret;
     boolean autoPrompted;
     final TextView hint,heading,dots;
     final Button next,legacySubmit,back;
@@ -113,26 +112,7 @@ final class Access {
         }
         back=button("Назад");
         back.setBackgroundColor(Color.TRANSPARENT);back.setTextColor(0xffc9a7ff);
-        back.setOnClickListener(v->{clearPending();show(vault.profile()==null?1:0);});
-        biometricOffer=add(new LinearLayout(a),0);
-        biometricOffer.setOrientation(LinearLayout.VERTICAL);
-        Button allow=button("Разрешить отпечаток");
-        Button later=button("Позже");
-        stack.removeView(allow);stack.removeView(later);
-        biometricOffer.addView(allow,new LinearLayout.LayoutParams(-1,d(58)));
-        LinearLayout.LayoutParams laterLayout=new LinearLayout.LayoutParams(-1,d(58));
-        laterLayout.topMargin=d(8);biometricOffer.addView(later,laterLayout);
-        later.setBackgroundColor(Color.TRANSPARENT);later.setTextColor(0xffdac1ff);
-        allow.setOnClickListener(v->{
-            byte[] secret=enrollmentSecret;
-            if(secret==null)return;
-            enrollmentSecret=null;
-            biometric(secret);
-        });
-        later.setOnClickListener(v->{
-            if(enrollmentSecret!=null)Arrays.fill(enrollmentSecret,(byte)0);
-            enrollmentSecret=null;opened();
-        });
+        back.setOnClickListener(v->{if(stage==4){opened();return;}clearPending();show(vault.profile()==null?1:0);});
         lock();
     }
     GradientDrawable matteKey(boolean highlighted){
@@ -174,6 +154,7 @@ final class Access {
         }
         if(key==11){
             if(stage==0){biometric(null);return;}
+            if(stage==4){if(digits.length()>0)verifyForBio(takeDigits());return;}
             if(digits.length()==0)return;
             char[] code=takeDigits();
             if(stage==2){firstCode=code;show(3);return;}
@@ -192,7 +173,10 @@ final class Access {
         hint.setText("");
         int visible=Math.min(digits.length(),Math.max(8,(stack.getWidth()-d(52))/d(17)));
         dots.setText(new String(new char[visible]).replace((char)0,'•'));
-        if(stage==0&&digits.length()==vault.codeLength())localLogin(takeDigits());
+        if(digits.length()==vault.codeLength()){
+            if(stage==0)localLogin(takeDigits());
+            else if(stage==4)verifyForBio(takeDigits());
+        }
     }
     char[] takeDigits(){
         char[] code=new char[digits.length()];digits.getChars(0,code.length,code,0);clearDigits();return code;
@@ -220,22 +204,21 @@ final class Access {
     void show(int screen){
         stage=screen;clearDigits();hint.setText("");
         boolean old=screen==0&&vault.codeLength()==0;
-        boolean code=screen!=1&&screen!=4&&!old;
+        boolean code=screen!=1&&!old;
         spacer.setVisibility(screen==1?View.GONE:View.VISIBLE);
-        biometricOffer.setVisibility(screen==4?View.VISIBLE:View.GONE);
         setupForm.setVisibility(screen==1?View.VISIBLE:View.GONE);
         next.setVisibility(screen==1?View.VISIBLE:View.GONE);
         dots.setVisibility(code?View.VISIBLE:View.GONE);
         keypad.setVisibility(code?View.VISIBLE:View.GONE);
         legacy.setVisibility(old?View.VISIBLE:View.GONE);
         legacySubmit.setVisibility(old?View.VISIBLE:View.GONE);
-        back.setVisibility((screen==2||screen==3)||(screen==1&&vault.profile()!=null)?View.VISIBLE:View.GONE);
-        heading.setText(new String[]{"Введите пароль","Фёдор","Создайте код","Повторите код","Вход по отпечатку"}[screen]);
+        back.setVisibility((screen>=2)||(screen==1&&vault.profile()!=null)?View.VISIBLE:View.GONE);
+        heading.setText(new String[]{"Введите пароль","Фёдор","Создайте код","Повторите код","Введите пароль"}[screen]);
         if(screen==1)hint.setText("Настройка SSH");
-        if(screen==4)hint.setText("Используйте отпечаток пальца для входа в My Fedora.");
+        if(screen==4)hint.setText("Подтвердите код, чтобы включить отпечаток.");
         Button right=(Button)keys[11];
         boolean bio=a.prefs.contains("sealed");
-        right.setVisibility(screen!=0||bio?View.VISIBLE:View.INVISIBLE);
+        right.setVisibility((screen==0&&bio)||screen==2||screen==3?View.VISIBLE:View.INVISIBLE);
         right.setText(screen==0?"":"✓");
         right.setCompoundDrawablesWithIntrinsicBounds(0,0,0,0);
         if(screen==0&&bio)right.setBackground(new Fingerprint(a,matteKey(true)));
@@ -251,7 +234,6 @@ final class Access {
     void error(String message){busy(false);hint.setText(message);}
     void lock(){
         enabled=false;attempt++;autoPrompted=false;if(signal!=null)signal.cancel();
-        if(enrollmentSecret!=null){Arrays.fill(enrollmentSecret,(byte)0);enrollmentSecret=null;}
         a.protectScreen(true);
         a.web.setVisibility(View.INVISIBLE);gate.setVisibility(View.VISIBLE);password.getText().clear();legacy.getText().clear();
         mode(vault.profile()==null);
@@ -260,9 +242,31 @@ final class Access {
         int ticket=++attempt;opened();
         a.pool.execute(()->a.connect(addr,name,fp,pass,enroll,null,ticket));
     }
-    void offerBiometrics(byte[] secret){
-        enrollmentSecret=secret;
+    void enableBio(){
+        if(vault.codeLength()==0){
+            a.notice("Сначала создай цифровой код в настройках подключения");
+            return;
+        }
+        enabled=false;
+        a.protectScreen(true);
+        a.web.setVisibility(View.INVISIBLE);
+        gate.setVisibility(View.VISIBLE);
         show(4);
+    }
+    void verifyForBio(char[] code){
+        int ticket=++attempt;
+        busy(true);
+        a.pool.execute(()->{
+            try{
+                byte[] secret=vault.open(code,vault.profile());
+                a.runOnUiThread(()->{
+                    if(ticket==attempt&&a.foreground)biometric(secret);
+                    else Arrays.fill(secret,(byte)0);
+                });
+            }catch(Exception e){
+                a.runOnUiThread(()->{if(ticket==attempt)error("Неверный пароль");});
+            }finally{Arrays.fill(code,(char)0);}
+        });
     }
     void promptOnResume(){
         if(!enabled&&stage==0&&!autoPrompted&&a.prefs.contains("sealed")){

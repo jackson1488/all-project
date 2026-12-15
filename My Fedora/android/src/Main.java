@@ -204,7 +204,7 @@ public class Main extends Activity {
                     access.clearBio();
                     prefs.edit().remove("host").remove("user").remove("pin").apply();
                 }
-                if(enroll)access.offerBiometrics(secret);else if(access.enabled)js("connectionReady()");else access.opened();
+                if(enroll)access.biometric(secret);else if(access.enabled)js("connectionReady()");else access.opened();
             });
         }catch(Exception e){
             if(session!=null)session.disconnect();
@@ -248,6 +248,7 @@ public class Main extends Activity {
                 case "logout":runOnUiThread(Main.this::lock);break;
                 case "configure":runOnUiThread(()->{lock();access.mode(true);});break;
                 case "forgetBio":access.clearBio();break;
+                case "enableBio":runOnUiThread(access::enableBio);break;
                 case "profile":return out.put("bio",prefs.contains("sealed"));
                 case "archive":case "threads":case "openThread":case "saveThread":return library.query(q);
                 case "preview":

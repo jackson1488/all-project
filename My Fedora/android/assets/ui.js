@@ -72,6 +72,7 @@ async function settings(){
  el('h2',main,'Безопасность');
  item(main,'Биометрия',p.bio?'Включена':'Включи при настройке SSH','shield');
  if(p.bio)btn(main,'Отключить биометрию',()=>confirmAction('Отключить быстрый вход?','При следующем входе потребуется пароль My Fedora.',async()=>{await request('forgetBio');go('settings')}),'wide');
+ if(!p.bio)btn(main,'Включить вход по отпечатку',()=>request('enableBio'),'wide','shield');
  el('h2',main,'На телефоне');
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');

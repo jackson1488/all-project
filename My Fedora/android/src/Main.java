@@ -13,10 +13,10 @@ import android.util.Base64;
 import java.io.*;
 import java.net.*;
 import java.security.*;
-import java.security.cert.X509Certificate;
+
 import java.util.*;
 import java.util.concurrent.*;
-import javax.net.ssl.*;
+
 import org.json.*;
 
 public class Main extends Activity {
@@ -89,8 +89,14 @@ public class Main extends Activity {
         if(result!=RESULT_OK)return;
         pool.execute(()->{
             try{
-                if(code==1){
+                if(code==1 || code==3){
                     File f=new File(getCacheDir(),"page.jpg");
+                    if(code==3){
+                        try(InputStream source=getContentResolver().openInputStream(data.getData()); OutputStream dest=new FileOutputStream(f)){
+                            byte[] block=new byte[16384];int n,total=0;
+                            while((n=source.read(block))!=-1){total+=n;if(total>32000000)throw new IOException();dest.write(block,0,n);}
+                        }
+                    }
                     Bitmap b=decode(f,2600);
                     int rot=new android.media.ExifInterface(f.getPath()).getAttributeInt("Orientation",1); int angle=rot==6?90:rot==8?270:rot==3?180:0;
                     if(angle!=0){
@@ -115,29 +121,95 @@ public class Main extends Activity {
             }catch(Exception e){notice("Не удалось сохранить документ");}
         });
     }
-    static String pin(X509Certificate cert)throws Exception{
-        StringBuilder s=new StringBuilder();
-        for(byte b:MessageDigest.getInstance("SHA-256").digest(cert.getEncoded()))s.append(String.format(Locale.US,"%02x",b&255));
-        return s.toString();
+    volatile com.jcraft.jsch.Session ssh;
+    void logout(){
+        com.jcraft.jsch.Session old=ssh;ssh=null;
+        if(old!=null)old.disconnect();
     }
-    String remote(JSONObject q)throws Exception{
-        String[] cfg=prefs.getString("pair","").split(" ");
-        if(cfg.length!=3)throw new IOException();
-        SSLContext ctx=SSLContext.getInstance("TLS");
-        ctx.init(null,new TrustManager[]{new X509TrustManager(){
-            public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
-            public void checkClientTrusted(X509Certificate[] c,String a)throws java.security.cert.CertificateException{throw new java.security.cert.CertificateException();}
-            public void checkServerTrusted(X509Certificate[] c,String a)throws java.security.cert.CertificateException{
-                try{c[0].checkValidity();if(cfg[1].equals(pin(c[0])))return;}catch(Exception ignored){}
-                throw new java.security.cert.CertificateException("Pin mismatch");
-            }
-        }},null);
-        try(SSLSocket s=(SSLSocket)ctx.getSocketFactory().createSocket()){
-            s.connect(new InetSocketAddress(cfg[0],48732),4500);s.setSoTimeout(105000);s.startHandshake();
-            s.getOutputStream().write((cfg[2]+"\n"+q.toString()+"\n").getBytes("UTF-8"));
-            String line=new BufferedReader(new InputStreamReader(s.getInputStream(),"UTF-8")).readLine();
-            return new JSONObject(line).toString();
+    protected void onStop(){super.onStop();foreground=false;logout();}
+    protected void onRestart(){
+        super.onRestart();
+        js("if(['home','apps','tasks','files'].includes(screen))go(screen)");
+    }
+    void login(){
+        android.widget.LinearLayout form=new android.widget.LinearLayout(this);
+        form.setOrientation(1);form.setPadding(46,26,46,10);
+        android.widget.EditText host=new android.widget.EditText(this),user=new android.widget.EditText(this),
+            fingerprint=new android.widget.EditText(this),password=new android.widget.EditText(this);
+        host.setHint("Адрес ноутбука");host.setText(prefs.getString("host",""));
+        user.setHint("Пользователь Fedora");user.setText(prefs.getString("user",""));
+        fingerprint.setHint("SHA256 из ssh/fingerprint.sh");fingerprint.setText(prefs.getString("pin",""));
+        password.setHint("Пароль SSH");password.setInputType(129);
+        password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        for(android.widget.EditText field:new android.widget.EditText[]{host,user,fingerprint,password}){
+            field.setSingleLine(true);field.setSaveEnabled(false);form.addView(field);
         }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Войти по SSH").setView(form)
+          .setNegativeButton("Отмена",null).setPositiveButton("Войти",(d,w)->{
+            String address=host.getText().toString().trim(),name=user.getText().toString().trim(),pin=fingerprint.getText().toString().trim();
+            byte[] pass=password.getText().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            password.getText().clear();
+            if(!address.matches("[a-zA-Z0-9.:-]{1,253}") || !name.matches("[a-zA-Z0-9_-]{1,64}") || !pin.matches("SHA256:[A-Za-z0-9+/]{43}") || pass.length==0){
+                Arrays.fill(pass,(byte)0);notice("Проверь адрес, имя, отпечаток SHA256 и пароль");return;
+            }
+            logout();notice("Подключение по SSH…");
+            pool.execute(()->connect(address,name,pin,pass));
+          }).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+    void connect(String address,String name,String pin,byte[] password){
+        com.jcraft.jsch.Session session=null;
+        try{
+            com.jcraft.jsch.JSch client=new com.jcraft.jsch.JSch();
+            client.setHostKeyRepository(new com.jcraft.jsch.HostKeyRepository(){
+                public int check(String host,byte[] bytes){
+                    try{
+                        String real="SHA256:"+Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes),Base64.NO_WRAP|Base64.NO_PADDING);
+                        if(pin.equals(real))return OK;
+                    }catch(Exception ignored){}
+                    return CHANGED;
+                }
+                public void add(com.jcraft.jsch.HostKey key,com.jcraft.jsch.UserInfo ui){}
+                public void remove(String h,String t){}
+                public void remove(String h,String t,byte[] k){}
+                public String getKnownHostsRepositoryID(){return "My Fedora";}
+                public com.jcraft.jsch.HostKey[] getHostKey(){return new com.jcraft.jsch.HostKey[0];}
+                public com.jcraft.jsch.HostKey[] getHostKey(String h,String t){return getHostKey();}
+            });
+            session=client.getSession(name,address,22);
+            session.setConfig("server_host_key","ecdsa-sha2-nistp256");
+            session.setConfig("kex","ecdh-sha2-nistp256,ecdh-sha2-nistp384,diffie-hellman-group14-sha256");
+            session.setConfig("StrictHostKeyChecking","yes");
+            session.setConfig("PreferredAuthentications","password");
+            session.setPassword(password);
+            session.connect(12000);
+            
+            final com.jcraft.jsch.Session live=session;
+            runOnUiThread(()->{
+                if(isDestroyed()||!foreground){live.disconnect();return;}
+                logout();ssh=live;
+                prefs.edit().clear().putString("host",address).putString("user",name).putString("pin",pin).apply();
+                js("loggedIn()");
+            });
+        }catch(Exception e){
+            if(session!=null)session.disconnect();
+            notice("Не удалось войти. Проверь адрес, отпечаток и пароль SSH.");
+        }finally{Arrays.fill(password,(byte)0);}
+    }
+    boolean foreground;
+    protected void onStart(){super.onStart();foreground=true;}
+    String remote(JSONObject q)throws Exception{
+        com.jcraft.jsch.Session session=ssh;
+        if(session==null||!session.isConnected())return new JSONObject().put("error","Сначала войди по SSH").toString();
+        com.jcraft.jsch.ChannelExec ch=(com.jcraft.jsch.ChannelExec)session.openChannel("exec");
+        try{
+            ch.setCommand("python3 -B \"$HOME/My Fedora/linux/bridge.py\"");
+            ch.setInputStream(new ByteArrayInputStream((q.toString()+"\n").getBytes("UTF-8")));
+            InputStream in=ch.getInputStream();ch.connect(8000);
+            String line=new BufferedReader(new InputStreamReader(in,"UTF-8")).readLine();
+            return new JSONObject(line).toString();
+        }finally{ch.disconnect();}
     }
     class Bridge {
         @JavascriptInterface public void call(int id,String input){
@@ -151,11 +223,8 @@ public class Main extends Activity {
         JSONObject handle(JSONObject q)throws Exception{
             JSONObject out=new JSONObject();
             switch(q.getString("action")){
-                case "pair":
-                    String value=q.getString("value").trim().replaceAll("\\s+"," ");
-                    if(!value.matches("[0-9.]{7,15} [a-f0-9]{64} [a-f0-9]{48}") || !(value.startsWith("127.0.0.1 ") || InetAddress.getByName(value.split(" ")[0]).isSiteLocalAddress()))
-                        return out.put("error","Нужен код из setup.sh");
-                    prefs.edit().putString("pair",value).apply();break;
+                case "login":runOnUiThread(Main.this::login);break;
+                case "logout":logout();break;
                 case "archive":
                     String[] names=pages.list();Arrays.sort(names,Collections.reverseOrder());
                     return out.put("list",new JSONArray(Arrays.asList(names)));
@@ -163,6 +232,7 @@ public class Main extends Activity {
                     ByteArrayOutputStream buf=new ByteArrayOutputStream();
                     decode(page(q.getString("id")),1600).compress(Bitmap.CompressFormat.JPEG,85,buf);
                     return out.put("data",Base64.encodeToString(buf.toByteArray(),Base64.NO_WRAP));
+                case "photo":runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),3));break;
                 case "camera":runOnUiThread(Main.this::capture);break;
                 case "export":
                     exportId=q.getString("id");
@@ -171,6 +241,7 @@ public class Main extends Activity {
                     Intent i=getPackageManager().getLaunchIntentForPackage("com.carriez.flutter_hbb");
                     if(i==null)return out.put("error","Установи RustDesk для Android");
                     runOnUiThread(()->startActivity(i));break;
+                case "save":
                 case "chat":
                     if(q.has("scan"))q.put("image",Base64.encodeToString(java.nio.file.Files.readAllBytes(page(q.getString("scan")).toPath()),Base64.NO_WRAP));
                     return new JSONObject(remote(q));

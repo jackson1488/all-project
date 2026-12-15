@@ -35,7 +35,7 @@ tabs.forEach((key,i)=>{
  const b=btn(nav,['Главная','ИИ-чат','','Файлы','Программы'][i],()=>key==='camera'?request('camera'):go(key),i===2?'cam':'',key);
  if(i===2)b.setAttribute('aria-label','Сканировать документ');
 });
-$('#settings').innerHTML=svg('link');$('#settings').onclick=()=>go('pair');
+$('#settings').innerHTML=svg('link');$('#settings').onclick=()=>{resume=null;go('pair')};
 function reset(key,title){
  rev++;screen=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
@@ -46,10 +46,22 @@ function item(parent,name,desc,icon){
  const row=el('div',parent,'','item');row.insertAdjacentHTML('afterbegin',svg(icon));
  const box=el('div',row);el('b',box,name);el('small',box,desc);return row;
 }
+let resume=null;
+function loggedIn(){
+ if(resume){const run=resume;resume=null;run()}else go('home');
+}
 function pair(){
- el('p',main,'Запусти setup.sh на Fedora и вставь код подключения. Оба устройства должны быть в одной домашней сети.');
- const code=el('input',main);code.placeholder='Код подключения';code.type='password';
- btn(main,'Подключить',async()=>{if(!(await request('pair',{value:code.value})).error)go('home')},'wide primary','link');
+ el('p',main,'Введи адрес и пароль в окне Android. Для сверки отпечатка запусти на ноутбуке My Fedora/ssh/fingerprint.sh. Пароль не сохраняется.');
+ btn(main,'Войти по SSH',()=>request('login'),'wide primary','link');
+ btn(main,'Отключиться',async()=>{await request('logout');resume=null;note('Сеанс завершён')},'wide');
+}
+async function saveCopy(bucket,data){
+ const r=await request('save',{bucket,...data});
+ if(r.saved)note('Сохранено в My Fedora/'+r.saved);
+ else if(r.error==='Сначала войди по SSH'){
+  resume=()=>{note('Соединение установлено. Повтори сохранение.')};
+  request('login');
+ }
 }
 function launch(parent,a){
  const row=item(parent,a.name,a.active?'Запущено через My Fedora':'Нет активного запуска',a.active?'tasks':'apps');
@@ -121,6 +133,7 @@ async function go(key){
 }
 async function archive(current){
  btn(main,'Снять страницу',()=>request('camera'),'wide primary','camera');
+ btn(main,'Выбрать фото',()=>request('photo'),'wide','files');
  const r=await request('archive');if(current!==rev||r.error)return;
  if(!r.list.length){el('p',main,'Здесь появятся страницы, снятые камерой.');return}
  const chosen=new Set();
@@ -137,6 +150,9 @@ async function showScan(id){
  const r=await request('preview',{id});if(cur!==rev||r.error)return;
  el('img',main).src='data:image/jpeg;base64,'+r.data;
  btn(main,'Спросить у ИИ',()=>{attachment=id;go('chat')},'wide primary','chat');
+ const row=el('div',main,'','row');
+ btn(row,'В Scans',()=>saveCopy('Scans',{scan:id}),'','doc');
+ btn(row,'В Photos',()=>saveCopy('Photos',{scan:id}),'','camera');
  btn(main,'Сохранить PDF',()=>request('export',{id}),'wide','doc');
  btn(main,'Все сканы',()=>go('archive'),'wide','files');
 }
@@ -144,6 +160,7 @@ function chat(){
  el('p',main,'OmniRoute · История этой сессии хранится в памяти телефона.');
  if(!historyLog.length)btn(main,'Запустить OmniRoute',async()=>{const r=await request('start',{id:'OmniRoute'});if(r.active)note('Запуск выполнен. Дождись готовности модели.')},'wide','play');
  historyLog.forEach(m=>el('section',main,m.text,'bubble '+m.role));
+ btn(main,'Войти по SSH',()=>{resume=()=>note('Подключено');request('login')},'wide','link');
  if(attachment)btn(main,'Скан прикреплён · Убрать',()=>{attachment='';go('chat')},'wide','doc');
  const field=el('textarea',main);field.rows=3;field.placeholder='Задай вопрос';field.value=draft;field.oninput=()=>draft=field.value;
  async function send(){
@@ -157,6 +174,7 @@ function chat(){
   if(!field.value.trim())return note('Введи вопрос');
   confirmAction('Отправить в OmniRoute?',(attachment?'Снимок, вопрос':'Вопрос')+' и до восьми предыдущих сообщений получит выбранная модель. Она может быть облачной.',send);
  },'primary wide','chat');sendButton.disabled=busy;field.disabled=busy;
+ if(historyLog.length&&!busy)btn(main,'Сохранить чат на ноутбуке',()=>saveCopy('Chats',{messages:historyLog}),'wide','doc');
  if(historyLog.length&&!busy)btn(main,'Новый диалог',()=>{historyLog=[];go('chat')},'wide');
  window.scrollTo(0,document.body.scrollHeight);
 }

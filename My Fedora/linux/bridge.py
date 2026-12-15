@@ -1,5 +1,5 @@
-"""One request per TLS connection, activated by a user systemd socket."""
-import base64, hashlib, hmac, http.client, json, os, socket, ssl, stat, subprocess
+"""One JSON request over an authenticated SSH channel."""
+import base64, hashlib, http.client, json, os, sys, stat, subprocess
 from pathlib import Path
 
 HOME = Path('/home/jackson')
@@ -95,8 +95,46 @@ def chat(q):
         raise RuntimeError('Проверь модель и настройки OmniRoute')
     return {'answer':json.loads(res.read(2000000))['choices'][0]['message']['content']}
 
+def store(q):
+    import datetime, secrets
+    bucket = q['bucket']
+    if bucket not in ('Photos','Scans','Chats'):
+        raise ValueError()
+    if bucket == 'Chats':
+        body = json.dumps(q['messages'],ensure_ascii=False,indent=2).encode()
+        ext = '.json'
+    else:
+        body = base64.b64decode(q['image'],validate=True)
+        if not body.startswith(b'\xff\xd8\xff') or not body.endswith(b'\xff\xd9'):
+            raise ValueError()
+        ext = '.jpg'
+    if not 0 < len(body) <= 5000000:
+        raise ValueError()
+    flags = os.O_DIRECTORY|os.O_NOFOLLOW|os.O_RDONLY
+    parent = os.open(HOME/'My Fedora',flags)
+    try:
+        try:
+            os.mkdir(bucket,0o700,dir_fd=parent)
+        except FileExistsError:
+            pass
+        dest = os.open(bucket,flags,dir_fd=parent)
+        try:
+            if os.fstat(dest).st_uid!=os.getuid() or os.fstat(dest).st_dev!=os.fstat(parent).st_dev:
+                raise PermissionError()
+            name = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S_')+secrets.token_hex(4)+ext
+            f = os.open(name,os.O_CREAT|os.O_WRONLY|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=dest)
+            with os.fdopen(f,'wb') as output:
+                output.write(body)
+            return {'saved':bucket+'/'+name}
+        finally:
+            os.close(dest)
+    finally:
+        os.close(parent)
+
 def dispatch(q):
     action = q['action']
+    if action == 'save':
+        return store(q)
     if action == 'files':
         return {'items':files(q['path'])}
     if action == 'chat':
@@ -115,25 +153,13 @@ def dispatch(q):
                     apps=[dict(id=k,name=v,active=unit(k) in active) for k,v in listing.items()])
     raise ValueError()
 
-def serve():
+if __name__=='__main__':
     if Path.home()!=HOME or os.getuid()!=HOME.stat().st_uid:
         raise PermissionError()
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(CONFIG/'cert.pem',CONFIG/'key.pem')
-    sock = socket.socket(fileno=0)
-    sock.settimeout(12)
-    with ctx.wrap_socket(sock,server_side=True) as conn:
-        f = conn.makefile('rb')
-        token = (CONFIG/'token').read_text().strip().encode()
-        if not token or not hmac.compare_digest(f.readline(128).strip(),token):
-            return
-        try:
-            data = dispatch(json.loads(f.readline(6000000)))
-        except RuntimeError as e:
-            data = {'error':str(e)}
-        except Exception:
-            data = {'error':'Запрос не выполнен. Проверь путь, службу или конфигурацию модели.'}
-        conn.sendall(json.dumps(data).encode()+b'\n')
-
-if __name__=='__main__':
-    serve()
+    try:
+        result=dispatch(json.loads(sys.stdin.buffer.readline(8000000)))
+    except RuntimeError as e:
+        result={'error':str(e)}
+    except Exception:
+        result={'error':'Проверь настройки, службу или доступ к файлу.'}
+    print(json.dumps(result))

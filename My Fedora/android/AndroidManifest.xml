@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.myfedora" android:versionName="0.1.0" android:versionCode="1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.myfedora" android:versionName="0.2.0" android:versionCode="2">
  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <queries><package android:name="com.carriez.flutter_hbb"/></queries>

@@ -1,0 +1,25 @@
+name: My Fedora APK
+on:
+  push:
+    branches: [my-fedora]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: cd "My Fedora" && python3 -m unittest discover -s fedora
+      - run: cd "My Fedora" && node --check android/assets/ui.js && bash android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: My-Fedora-Android
+          path: My Fedora/android/build/MyFedora.apk
+          if-no-files-found: error

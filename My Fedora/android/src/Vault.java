@@ -1,0 +1,66 @@
+package dev.myfedora;
+
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import javax.crypto.*;
+import javax.crypto.spec.*;
+
+final class Vault {
+    private static final String ALIAS="myfedora.profile.1";
+    private final SQLiteDatabase db;
+    Vault(SQLiteDatabase storage){
+        db=storage;
+        db.execSQL("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, host TEXT, user TEXT, pin TEXT, salt BLOB, sealed BLOB)");
+    }
+    private SecretKey device(boolean create)throws Exception{
+        KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
+        if(store.containsAlias(ALIAS))return (SecretKey)store.getKey(ALIAS,null);
+        if(!create)throw new java.security.KeyException();
+        KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+        return gen.generateKey();
+    }
+    private SecretKey derive(char[] input,byte[] salt)throws Exception{
+        PBEKeySpec spec=new PBEKeySpec(input,salt,600000,256);
+        try{
+            byte[] key=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+            try{return new SecretKeySpec(key,"AES");}finally{Arrays.fill(key,(byte)0);}
+        }finally{spec.clearPassword();Arrays.fill(input,'\0');}
+    }
+    private byte[] box(boolean encrypt,SecretKey key,byte[] data,byte[] context)throws Exception{
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+        if(encrypt){
+            c.init(Cipher.ENCRYPT_MODE,key);c.updateAAD(context);
+            byte[] result=c.doFinal(data);
+            return ByteBuffer.allocate(12+result.length).put(c.getIV()).put(result).array();
+        }
+        c.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,data,0,12));c.updateAAD(context);
+        return c.doFinal(data,12,data.length-12);
+    }
+    void save(String host,String user,String pin,byte[] password,char[] app)throws Exception{
+        byte[] salt=new byte[24];new SecureRandom().nextBytes(salt);
+        byte[] ctx=(host+"|"+user+"|"+pin).getBytes(StandardCharsets.UTF_8);
+        byte[] data=box(true,device(true),box(true,derive(app,salt),password,ctx),ctx);
+        db.execSQL("INSERT OR REPLACE INTO profile VALUES (1,?,?,?,?,?)",new Object[]{host,user,pin,salt,data});
+    }
+    String[] profile(){
+        try(Cursor c=db.rawQuery("SELECT host,user,pin FROM profile WHERE id=1",null)){
+            return c.moveToFirst()?new String[]{c.getString(0),c.getString(1),c.getString(2)}:null;
+        }
+    }
+    byte[] open(char[] app,String[] profile)throws Exception{
+        try(Cursor c=db.rawQuery("SELECT salt,sealed FROM profile WHERE id=1",null)){
+            if(!c.moveToFirst())throw new java.security.KeyException();
+            byte[] ctx=String.join("|",profile).getBytes(StandardCharsets.UTF_8);
+            return box(false,derive(app,c.getBlob(0)),box(false,device(false),c.getBlob(1),ctx),ctx);
+        }
+    }
+}

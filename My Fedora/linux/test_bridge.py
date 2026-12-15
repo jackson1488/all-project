@@ -41,3 +41,25 @@ class Test(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 bridge.terminate('301@old')
             send.assert_not_called()
+    def test_cli_is_not_desktop(self):
+        standalone=dict(pid=401,ppid=1,exe='opencode-cli',name='opencode-cli',group='app-ptyxis.scope',token='123')
+        with patch.object(bridge,'running',return_value=set()):
+            self.assertFalse(bridge.menu('home',{401:standalone})[0]['active'])
+    def test_activate_opencode_desktop(self):
+        with patch.object(bridge,'apps') as apps,patch.object(bridge,'command') as run,patch.object(bridge,'snapshot',return_value={}),patch.object(bridge,'running',return_value=set()),patch.object(bridge.time,'sleep'):
+            apps.return_value.get.return_value.get_filename.return_value='/apps/opencode.desktop'
+            run.return_value.returncode=0
+            bridge.manage(dict(id='OpenCode',action='start'))
+            apps.return_value.get.assert_called_once_with('opencode.desktop')
+            self.assertEqual(run.call_args.args[-3:],('/usr/bin/gio','launch','/apps/opencode.desktop'))
+            self.assertNotIn('serve',run.call_args.args)
+    def test_stop_external_desktop_only(self):
+        desktop=dict(pid=401,ppid=1,exe='ai.opencode',name='ai.opencode',group='app-code.scope',token='123')
+        cli=dict(desktop,pid=404,exe='opencode-cli')
+        with patch.object(bridge,'snapshot',side_effect=[{401:desktop,404:cli},{404:cli}]),patch.object(bridge,'running',return_value=set()),patch.object(bridge,'request_quit',return_value=False),patch.object(bridge,'terminate') as stop,patch.object(bridge.time,'sleep'):
+            r=bridge.manage(dict(id='OpenCode',action='stop',own=False,refs=['401@123']))
+            stop.assert_called_once_with('401@123')
+            self.assertFalse(r['active'])
+    def test_io(self):
+        with patch.object(bridge,'HOME',Path('.')): r=bridge.io_rates((2,100,300,{'sda':(1000,200,250)}),(3,2100,320,{'sda':(1000,800,500)}))
+        self.assertEqual((r['rx'],r['tx'],r['write'],r['disk']),(2000,20,600,25))

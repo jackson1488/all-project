@@ -38,9 +38,9 @@ public class Main extends Activity {
         prefs=getSharedPreferences("local",MODE_PRIVATE);
         if(b!=null)exportId=b.getString("pdf");
         web=new WebView(this);
-        web.setBackgroundColor(0xff0a101b);
+        web.setBackgroundColor(0xff100d19);
         frame=new FrameLayout(this);
-        frame.setBackgroundColor(0xff0a101b);
+        frame.setBackgroundColor(0xff100d19);
         frame.setOnApplyWindowInsetsListener((v,i)->{
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i.consumeSystemWindowInsets();
@@ -152,7 +152,7 @@ public class Main extends Activity {
         if(!picking)lock();
     }
     void lock(){access.lock();logout();js("lockUI()");}
-    void connect(String address,String name,String pin,byte[] password,boolean enroll){
+    void connect(String address,String name,String pin,byte[] password,boolean enroll,char[] app,int ticket){
         com.jcraft.jsch.Session session=null;
         try{
             com.jcraft.jsch.JSch client=new com.jcraft.jsch.JSch();
@@ -178,13 +178,15 @@ public class Main extends Activity {
             session.setConfig("PreferredAuthentications","password");
             session.setPassword(password);
             session.connect(12000);
+            if(ticket!=access.attempt){session.disconnect();return;}
+            if(app!=null)access.vault.save(address,name,pin,password,app);
             
             final com.jcraft.jsch.Session live=session;
             byte[] secret=enroll?password.clone():null;
             runOnUiThread(()->{
-                if(isDestroyed()||!foreground){live.disconnect();if(secret!=null)Arrays.fill(secret,(byte)0);return;}
+                if(isDestroyed()||!foreground||ticket!=access.attempt){live.disconnect();if(secret!=null)Arrays.fill(secret,(byte)0);return;}
                 logout();ssh=live;
-                if(enroll||!address.equals(prefs.getString("host",""))||!name.equals(prefs.getString("user",""))||!pin.equals(prefs.getString("pin","")))access.clearBio();
+                if(app!=null||enroll||!address.equals(prefs.getString("host",""))||!name.equals(prefs.getString("user",""))||!pin.equals(prefs.getString("pin","")))access.clearBio();
                 prefs.edit().putString("host",address).putString("user",name).putString("pin",pin).apply();
                 if(enroll)access.biometric(secret);else access.opened();
             });
@@ -192,8 +194,12 @@ public class Main extends Activity {
             if(session!=null)session.disconnect();
             String cause=String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
             String msg=cause.contains("auth fail")?"Проверь пароль и имя пользователя.":cause.contains("hostkey")||cause.contains("host key")?"Отпечаток не совпадает. Проверь ноутбук.":"Нет подключения. Проверь адрес и сеть.";
-            runOnUiThread(()->access.error(msg));
-        }finally{Arrays.fill(password,(byte)0);}
+            runOnUiThread(()->{
+                if(ticket!=access.attempt)return;
+                if(app==null&&foreground){access.opened();notice(msg+" Доступен локальный архив.");}
+                else access.error(msg);
+            });
+        }finally{Arrays.fill(password,(byte)0);if(app!=null)Arrays.fill(app,(char)0);}
     }
     boolean foreground;
     protected void onStart(){super.onStart();foreground=true;}
@@ -224,6 +230,7 @@ public class Main extends Activity {
             switch(q.getString("action")){
                 case "quit":runOnUiThread(()->moveTaskToBack(true));break;
                 case "logout":runOnUiThread(Main.this::lock);break;
+                case "configure":runOnUiThread(()->{lock();access.mode(true);});break;
                 case "forgetBio":access.clearBio();break;
                 case "profile":return out.put("host",prefs.getString("host","")).put("user",prefs.getString("user","")).put("bio",prefs.contains("sealed"));
                 case "archive":case "threads":case "openThread":case "saveThread":return library.query(q);

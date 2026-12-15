@@ -23,12 +23,12 @@ final class Scanner extends FrameLayout implements TextureView.SurfaceTextureLis
     Scanner(Main activity){
         super(activity);a=activity;
         setBackgroundColor(0x96000000);setOnClickListener(v->dismiss());
-        sheet=new FrameLayout(a);sheet.setBackground(surface(0xff101d30,30));sheet.setClipToOutline(true);
+        sheet=new FrameLayout(a);sheet.setBackground(surface(0xff1d152b,30));sheet.setClipToOutline(true);
         sheet.setClickable(true);addView(sheet,params(-1,(int)(a.frame.getHeight()*.88f),Gravity.BOTTOM,0));
         TextView bar=new TextView(a);bar.setText("Сканирование");bar.setTextSize(18);bar.setGravity(Gravity.CENTER);
         bar.setTextColor(Color.WHITE);bar.setTypeface(Typeface.DEFAULT_BOLD);
         sheet.addView(bar,params(-1,d(68),Gravity.TOP,0));
-        View handle=new View(a);handle.setBackground(surface(0xff8ba0be,5));
+        View handle=new View(a);handle.setBackground(surface(0xffaa91cf,5));
         LayoutParams hp=params(d(44),d(4),Gravity.TOP|Gravity.CENTER_HORIZONTAL,0);hp.topMargin=d(8);sheet.addView(handle,hp);
         bar.setOnTouchListener(new OnTouchListener(){
             float start;
@@ -43,13 +43,13 @@ final class Scanner extends FrameLayout implements TextureView.SurfaceTextureLis
         });
         preview=new TextureView(a);LayoutParams lp=params(-1,-1,Gravity.CENTER,108);lp.topMargin=d(68);
         sheet.addView(preview,lp);preview.setSurfaceTextureListener(this);
-        View shutter=new View(a);GradientDrawable circle=surface(Color.WHITE,40);circle.setStroke(d(5),0xff73bbff);
+        View shutter=new View(a);GradientDrawable circle=surface(Color.WHITE,40);circle.setStroke(d(5),0xffb476ff);
         shutter.setBackground(circle);shutter.setContentDescription("Снять страницу");
         sheet.addView(shutter,params(d(74),d(74),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,17));
         shutter.setOnClickListener(v->shoot());
-        TextView cancel=new TextView(a);cancel.setText("Закрыть");cancel.setGravity(Gravity.CENTER);cancel.setTextColor(0xffaddaff);
+        TextView cancel=new TextView(a);cancel.setText("Закрыть");cancel.setGravity(Gravity.CENTER);cancel.setTextColor(0xffd5bdff);
         sheet.addView(cancel,params(d(106),d(60),Gravity.BOTTOM|Gravity.LEFT,24));cancel.setOnClickListener(v->dismiss());
-        TextView gallery=new TextView(a);gallery.setText("Галерея");gallery.setGravity(Gravity.CENTER);gallery.setTextColor(0xffaddaff);
+        TextView gallery=new TextView(a);gallery.setText("Галерея");gallery.setGravity(Gravity.CENTER);gallery.setTextColor(0xffd5bdff);
         sheet.addView(gallery,params(d(106),d(60),Gravity.BOTTOM|Gravity.RIGHT,24));gallery.setOnClickListener(v->{dismiss();a.pick();});
         sheet.setTranslationY(a.frame.getHeight());sheet.animate().translationY(0).setDuration(310).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }

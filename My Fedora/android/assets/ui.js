@@ -53,7 +53,7 @@ function backPage(){
 $('#settings').innerHTML=svg('gear');$('#settings').onclick=()=>go('settings');
 $('#back').innerHTML=svg('back');$('#back').onclick=backPage;
 function reset(key,title){
- rev++;clearTimeout(timer);screen=key;main.replaceChildren();window.scrollTo(0,0);
+ rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
  [...nav.children].forEach((e,i)=>e.classList.toggle('on',tabs[i]===key||(key==='tasks'&&i===4)||(key==='archive'&&i===3)||(key==='threads'&&i===1)));
  $('header strong').textContent=title||nameMap[key];$('#back').hidden=key==='home';$('#settings').hidden=key==='settings';
@@ -67,59 +67,113 @@ async function settings(){
  const id=rev,p=await request('profile');if(rev!==id)return;
  el('h2',main,'Подключение');
  item(main,p.user+'@'+p.host,'SSH · порт 22','link');
- btn(main,'Изменить подключение',()=>request('logout'),'wide');
+ btn(main,'Изменить подключение',()=>request('configure'),'wide');
  el('h2',main,'Безопасность');
- item(main,'Биометрия',p.bio?'Включена':'Включи при входе по паролю','shield');
- if(p.bio)btn(main,'Отключить биометрию',()=>confirmAction('Отключить быстрый вход?','При следующем входе потребуется пароль SSH.',async()=>{await request('forgetBio');go('settings')}),'wide');
+ item(main,'Биометрия',p.bio?'Включена':'Включи при настройке SSH','shield');
+ if(p.bio)btn(main,'Отключить биометрию',()=>confirmAction('Отключить быстрый вход?','При следующем входе потребуется пароль My Fedora.',async()=>{await request('forgetBio');go('settings')}),'wide');
  el('h2',main,'На телефоне');
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.3.0');
+ el('small',main,'My Fedora  ·  0.4.0');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
  if(r.saved)note('Сохранено в My Fedora/'+r.saved);
 }
+const iconCache=new Map();
+async function iconsFor(data){
+ const missing=data.map(a=>a.id).filter(id=>!iconCache.has(id));
+ if(!missing.length)return;
+ const res=await request('icons',{ids:missing});
+ if(!res.icons)return;
+ for(const id of missing)iconCache.set(id,res.icons[id]||'');
+ for(const row of main.querySelectorAll('[data-app]'))renderIcon(row);
+}
+function renderIcon(row){
+ const data=iconCache.get(row.dataset.app);
+ if(!data||row.firstElementChild.tagName==='IMG')return;
+ const img=new Image();img.alt='';img.className='appIcon';img.src='data:image/png;base64,'+data;
+ row.firstElementChild.replaceWith(img);
+}
 function launch(parent,a){
- const row=item(parent,a.name,a.active?(a.refs?.length?'Открыто в Fedora':'Работает'):'Остановлено',({OpenCode:'code',RustDesk:'desktop',OmniRoute:'route'})[a.id]||'apps');
- if(a.active)row.querySelector('small').className='good';
+ if(!a)return;
+ const row=item(parent,a.name,a.active?'Работает':'',({OpenCode:'code',RustDesk:'desktop',OmniRoute:'route'})[a.id]||'apps');
+ row.dataset.app=a.id;row.classList.add('application');renderIcon(row);
  const change=async()=>{
    if(mutating)return;
-   mutating=true;b.disabled=true;b.textContent='…';
-   const r=await request(a.active?'stop':'start',{id:a.id,refs:a.refs,own:a.own});
+   mutating=true;b.disabled=true;b.textContent=a.active?'Закрытие…':'Запуск…';
+   const r=await request(a.active?'stop':'start',{id:a.id,refs:a.refs,internal:a.internal,own:a.own});
    mutating=false;
    if(!r.error){
-     const tmp=document.createElement('div');launch(tmp,r);row.replaceWith(tmp.firstChild);
-     note(r.active?(a.active?'Программа ещё работает':'Приложение запущено'):(a.active?'Остановлено':'Ожидаем запуска окна'));
-   }else {b.disabled=false;b.textContent='Повторить'}
+     Object.assign(a,r);
+     const tmp=document.createElement('div');launch(tmp,a);row.replaceWith(tmp.firstChild);
+     note(r.active?(b.classList.contains('stop')?'Окно ещё открыто. Проверь запрос сохранения на ноутбуке.':'Приложение запущено'):(b.classList.contains('stop')?'Приложение закрыто':'Пока не удалось подтвердить запуск'));
+   }else{b.disabled=false;b.textContent='Повторить'}
  };
- const b=btn(row,a.active?'Стоп':'Запуск',()=>a.active?confirmAction('Остановить '+a.name+'?',(a.refs?.length?'Будут закрыты и запуски с рабочего стола. ':'')+'Несохранённые изменения могут потеряться.',change):change(),a.active?'stop':'start');
+ const b=btn(row,a.active?'Стоп':'Запуск',()=>a.active?confirmAction('Закрыть '+a.name+'?','Могут закрыться все окна приложения. Сохрани изменения на ноутбуке.',change):change(),a.active?'stop':'start');
+ b.setAttribute('aria-label',(a.active?'Закрыть ':'Запустить ')+a.name);
 }
 function filterList(data,paint){
- const f=el('input',main);f.placeholder='Поиск по названию';f.type='search';
- const list=el('div',main);
+ const f=el('input',main);f.placeholder=screen==='apps'?'Поиск приложений':'Поиск по названию';f.type='search';
+ const list=el('div',main,'','catalog');
  f.oninput=()=>{list.replaceChildren();let matches=data.filter(a=>a.name.toLowerCase().includes(f.value.toLowerCase()));
  if(!matches.length)el('p',list,'Ничего не найдено');matches.forEach(a=>paint(list,a))};f.oninput();return f;
+}
+async function catalog(data,current){
+ const sorted=arr=>arr.sort((a,b)=>Number(b.active)-Number(a.active)||a.name.localeCompare(b.name,'ru'));
+ const f=filterList(sorted(data),launch);
+ iconsFor(data);
+ async function refresh(){
+  if(current!==rev||!unlocked)return;
+  if(!document.hidden&&!mutating&&!$('dialog').open){
+   const r=await request('apps');
+   if(current!==rev||!unlocked||r.error)return;
+   if(!mutating&&!$('dialog').open&&JSON.stringify(data)!==JSON.stringify(sorted(r.apps))){
+    data.splice(0,data.length,...r.apps);f.oninput();iconsFor(data);
+   }
+  }
+  if(current===rev)timer=setTimeout(refresh,5000);
+ }
+ timer=setTimeout(refresh,5000);
+}
+function rate(n){
+ if(n<1024)return Math.round(n)+' Б/с';
+ if(n<1048576)return Math.round(n/1024)+' КБ/с';
+ return (n/1048576).toFixed(1)+' МБ/с';
 }
 function graph(parent,k,title){
  const box=el('div',parent,'','chart '+k);el('small',box,title);el('b',box,'—');
  const chart=document.createElementNS('http://www.w3.org/2000/svg','svg');
  chart.setAttribute('viewBox','0 0 200 68');chart.setAttribute('preserveAspectRatio','none');
- chart.innerHTML='<path class="grid" d="M0 16H200 M0 34H200 M0 52H200"/><path class="area"/><path class="line"/>';box.appendChild(chart);
+ chart.innerHTML='<path class="grid" d="M0 17H200 M0 34H200 M0 51H200 M40 0V68 M80 0V68 M120 0V68 M160 0V68"/><path class="area"/><path class="line"/><path class="second"/>';box.appendChild(chart);
+ el('small',box,'','detail');
 }
 function update(r){
- trail.push({cpu:r.cpu,ram:r.ram});trail=trail.slice(-25);
- for(const k of ['cpu','ram']){
+ const now=Date.now();
+ if(trail.length&&now-trail[trail.length-1].time>30000)trail=[];
+ trail.push({...r,time:now});trail=trail.filter(x=>now-x.time<60000);
+ const details={cpu:r.count+' процессов',ram:(r.ram*r.total/100).toFixed(1)+' из '+r.total+' ГБ',disk:'Чтение '+rate(r.read)+' · Запись '+rate(r.write),rx:'Отправка '+rate(r.tx)};
+ for(const k of ['cpu','ram','disk','rx']){
   const box=$('.chart.'+k);if(!box)continue;
-  box.querySelector('b').textContent=r[k]+'%';
-  const pts=trail.map((a,i)=>[(25-trail.length+i)*200/24,65-a[k]*.62]);
-  if(pts.length===1)pts.unshift([191,pts[0][1]]);
-  const line='M'+pts.map(p=>p.join(',')).join(' L');
+  box.querySelector('b').textContent=k==='rx'?rate(r.rx):r[k]+'%';
+  box.querySelector('.detail').textContent=details[k];
+  const max=k==='rx'?Math.max(1024,...trail.map(t=>Math.max(t.rx,t.tx))):100;
+  function series(key){
+   const pts=trail.map(a=>[200-(now-a.time)/300,66-64*Math.min(1,(a[key]||0)/max)]);
+   if(pts.length===1)pts.unshift([193,pts[0][1]]);
+   return 'M'+pts.map(p=>p.join(',')).join(' L');
+  }
+  const line=series(k);
   box.querySelector('.line').setAttribute('d',line);
-  box.querySelector('.area').setAttribute('d',line+' L200 68 L'+pts[0][0]+' 68 Z');
+  box.querySelector('.area').setAttribute('d',line+' L200 68 L'+(trail.length===1?193:200-(now-trail[0].time)/300)+' 68 Z');
+  if(k==='rx')box.querySelector('.second').setAttribute('d',series('tx'));
  }
- $('.summary').textContent=r.count+' процессов   ·   '+r.total+' ГБ RAM   ·   '+new Date().toLocaleTimeString('ru-RU');
+ for(const ring of document.querySelectorAll('.ring')){
+  const n=r[ring.dataset.key];ring.querySelector('b').textContent=n+'%';
+  ring.querySelector('.value').style.strokeDashoffset=100-n;
+ }
+ $('.summary').textContent=screen==='home'?'↓ '+rate(r.rx)+'     ↑ '+rate(r.tx):'Последняя минута · Свободно '+r.free+' ГБ';
 }
 function monitor(){
  const card=el('section',main,'','monitor');
@@ -127,9 +181,17 @@ function monitor(){
  if(screen==='home'){
   head.insertAdjacentHTML('beforeend',svg('arrow'));card.tabIndex=0;card.setAttribute('role','button');card.onclick=()=>go('tasks');
   card.onkeydown=e=>{if(e.key==='Enter')go('tasks')};
+  const gauges=el('div',card,'','rings');
+  for(const [key,label] of [['cpu','CPU'],['ram','RAM'],['space','Диск занят']]){
+   const part=el('div',gauges);const ring=el('div',part,'','ring '+key);ring.dataset.key=key;
+   ring.innerHTML='<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="34"/><circle class="value" pathLength="100" cx="40" cy="40" r="34"/></svg>';
+   el('b',ring,'—');el('small',part,label);
+  }
+ }else{
+  const plots=el('div',card,'','plots');
+  for(const [k,label] of [['cpu','Процессор'],['ram','Память'],['disk','Активность диска'],['rx','Сеть · приём']])graph(plots,k,label);
  }
- const graphs=el('div',card,'','row');graph(graphs,'cpu','Процессор');graph(graphs,'ram','Память');
- el('small',card,'Загрузка…','summary');
+ el('small',card,'Собираем данные…','summary');
 }
 function taskTable(){
  const tools=el('div',main,'','tools');
@@ -154,7 +216,7 @@ function taskTable(){
    }
    if(!hits.length)el('p',list,'Нет совпадений');
  }
- for(const [k,label] of [['name','Имя'],['cpu','CPU'],['ram','МБ']]){
+ for(const [k,label] of [['name','Имя'],['cpu','CPU'],['ram','RAM · МБ']]){
   const b=btn(line,label,()=>{reverse=k===sortKey?!reverse:false;sortKey=k;paint();mark()});b.dataset.key=k;b.dataset.label=label;
  }
  function mark(){for(const b of line.children)b.textContent=b.dataset.label+(sortKey===b.dataset.key?(reverse?' ↑':' ↓'):'')}
@@ -163,10 +225,10 @@ function taskTable(){
 async function watch(key,current){
  monitor();let services,paint;
  if(key==='home'){
-  el('h2',main,'Сервисы');services=el('div',main,'','services');
-  btn(main,'Открыть RustDesk',()=>request('viewer'),'wide','desktop');
+  el('h2',main,'Быстрый запуск');services=el('div',main,'','services');
+  btn(main,'Удалённый экран · RustDesk',()=>request('viewer'),'wide','desktop');
   const row=el('div',main,'','row');
-  btn(row,'Сканы',()=>go('archive'),'','doc');btn(row,'Приложения',()=>go('apps'),'','apps');
+  btn(row,'Мои сканы',()=>go('archive'),'','doc');btn(row,'Приложения',()=>go('apps'),'','apps');
  }else{
   const bar=el('div',main,'','monitorTitle');el('h2',bar,'Процессы');btn(bar,'Приложения',()=>go('apps'),'','apps');paint=taskTable();
  }
@@ -183,11 +245,11 @@ async function watch(key,current){
      if(!$('dialog').open&&!mutating){
        if(paint)paint(r.tasks);
        else if(services.dataset.state!==JSON.stringify(r.apps)){
-         services.dataset.state=JSON.stringify(r.apps);services.replaceChildren();r.apps.forEach(a=>launch(services,a));
+         services.dataset.state=JSON.stringify(r.apps);services.replaceChildren();r.apps.forEach(a=>launch(services,a));iconsFor(r.apps);
        }
      }
    }
-   if(current===rev)timer=setTimeout(tick,key==='tasks'?3000:6000);
+   if(current===rev)timer=setTimeout(tick,key==='tasks'?2100:4700);
  }
  return tick();
 }
@@ -216,7 +278,7 @@ async function go(key){
  const r=await request(key,key==='files'?{path}:{});
  if(current!==rev)return;wait.remove();
  if(r.error){btn(main,'Войти заново',()=>request('logout'),'wide');return}
- if(key==='apps')filterList(r.apps.sort((a,b)=>Number(b.active)-Number(a.active)||a.name.localeCompare(b.name)),launch);
+ if(key==='apps')return catalog(r.apps,current);
  if(key==='files')filterList(r.items,(list,a)=>{
    const e=item(list,a.name,a.folder?'Папка':Math.ceil(a.bytes/1024)+' КБ',a.folder?'files':'doc');
    if(a.folder)btn(e,'Открыть',()=>{path.push(a.name);go('files')});
@@ -250,7 +312,7 @@ async function showScan(id){
 }
 function chat(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
- const service=el('div',main);request('home').then(r=>{if(r.apps)launch(service,r.apps.find(a=>a.id==='OmniRoute'))});
+ const service=el('div',main);request('home').then(r=>{if(r.apps){launch(service,r.apps.find(a=>a.id==='OmniRoute'));iconsFor(r.apps)}});
  historyLog.forEach(m=>el('section',main,m.text,'bubble '+m.role));
 
  if(attachment)btn(main,'Скан прикреплён · Убрать',()=>{attachment='';go('chat')},'wide','doc');

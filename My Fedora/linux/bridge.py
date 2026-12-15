@@ -5,7 +5,8 @@ from pathlib import Path
 
 HOME = Path('/home/jackson')
 CONFIG = HOME / '.config/my-fedora'
-SERVICES = {'OpenCode': [str(HOME/'.local/bin/opencode'), 'serve', '--hostname', '127.0.0.1', '--port', '4098'],
+DESKTOP={'OpenCode':'opencode.desktop','RustDesk':'rustdesk.desktop','OmniRoute':'omniroute.desktop'}
+SERVICES = {'OpenCode': None,
             'RustDesk': ['/usr/bin/rustdesk'],
             'OmniRoute': [str(HOME/'анимация/omniroute/start.sh')]}
 
@@ -46,6 +47,7 @@ def apps():
     return {a.get_id():a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_id()}
 
 def unit(key):
+    if key=='OpenCode': key='OpenCodeDesktop'
     return 'myfedora-' + hashlib.sha256(key.encode()).hexdigest()[:20] + '.service'
 
 def command(*args):
@@ -86,7 +88,7 @@ def snapshot():
 
 def service(p):
     exe=p['exe'].lower()
-    if exe in ('ai.opencode','opencode-cli','opencode','opencode-desktop'):
+    if exe in ('ai.opencode','opencode-desktop'):
         return 'OpenCode'
     if exe in ('omniroute-desktop','omniroute') or p['name'].lower().startswith('omniroute ('):
         return 'OmniRoute'
@@ -126,27 +128,119 @@ def terminate(ref):
     finally:
         os.close(fd)
 
+def desktop_icons(keys):
+    import gi
+    gi.require_version('Gtk','3.0')
+    from gi.repository import Gio, Gtk
+    theme=Gtk.IconTheme.new()
+    theme.set_custom_theme(Gio.Settings.new('org.gnome.desktop.interface').get_string('icon-theme'))
+    catalog=apps()
+    icons={}
+    for k in keys[:180]:
+        a=catalog.get(DESKTOP.get(k,k))
+        if not a or not a.get_icon():
+            continue
+        try:
+            info=theme.lookup_by_gicon(a.get_icon(),48,Gtk.IconLookupFlags.FORCE_SIZE)
+            if info:
+                pix=info.load_icon()
+                data=pix.save_to_bufferv('png',[],[])[1]
+                if len(data)<32000:
+                    icons[k]=base64.b64encode(data).decode('ascii')
+        except Exception:
+            continue
+    return {'icons':icons}
+
+def io_counts():
+    rx=tx=0
+    for line in Path('/proc/net/dev').read_text().splitlines()[2:]:
+        name,values=line.split(':',1)
+        if not (Path('/sys/class/net')/name.strip()/'device').exists():
+            continue
+        items=values.split()
+        rx+=int(items[0]);tx+=int(items[8])
+    devices={}
+    for drive in Path('/sys/block').iterdir():
+        if not (drive/'device').exists():
+            continue
+        try:
+            val=(drive/'stat').read_text().split()
+            devices[drive.name]=(int(val[2])*512,int(val[6])*512,int(val[9]))
+        except (OSError,IndexError,ValueError):
+            pass
+    return time.monotonic(),rx,tx,devices
+
+def io_rates(first,last):
+    dt=max(.001,last[0]-first[0])
+    disk=[]
+    for dev,after in last[3].items():
+        if dev in first[3]:
+            disk.append([max(0,(x-y)/dt) for x,y in zip(after,first[3][dev])])
+    fs=os.statvfs(HOME)
+    capacity=fs.f_blocks*fs.f_frsize
+    free=fs.f_bavail*fs.f_frsize
+    return dict(disk=min(100,round(max((d[2] for d in disk),default=0)/10)),
+      read=round(sum(d[0] for d in disk)),write=round(sum(d[1] for d in disk)),
+      space=round(100*(1-free/max(1,capacity))),free=round(free/2**30,1),
+      rx=max(0,round((last[1]-first[1])/dt)),tx=max(0,round((last[2]-first[2])/dt)))
+
+def desktop_matches(p,key,executable):
+    if not eligible(p):
+        return False
+    group=p['group']
+    stem=key.removesuffix('.desktop')
+    if group.startswith(('app-gnome-'+stem+'-','app-'+stem+'-','app-flatpak-'+stem+'-')):
+        return True
+    return bool(executable and p['exe']==executable)
+
+def request_quit(key,refs):
+    # Only use an exported quit action when the D-Bus owner is the selected application.
+    from gi.repository import Gio
+    busname=DESKTOP.get(key,key).removesuffix('.desktop')
+    if not Gio.Application.id_is_valid(busname) or not refs:
+        return False
+    try:
+        conn=Gio.bus_get_sync(Gio.BusType.SESSION)
+        from gi.repository import GLib
+        pid=conn.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus',
+             'GetConnectionUnixProcessID',GLib.Variant('(s)',(busname,)),None,Gio.DBusCallFlags.NONE,900,None).unpack()[0]
+        p=snapshot().get(pid)
+        if not p or identity(p) not in refs:
+            return False
+        path='/'+busname.replace('.','/').replace('-','_')
+        flags=Gio.DBusCallFlags.NO_AUTO_START
+        actions=conn.call_sync(busname,path,'org.gtk.Actions','List',None,None,flags,900,None).unpack()[0]
+        if 'quit' not in actions:
+            return False
+        conn.call_sync(busname,path,'org.gtk.Actions','Activate',GLib.Variant('(sava{sv})',('quit',[],{})),None,flags,1500,None)
+        return True
+    except Exception:
+        return False
+
 def menu(action,records):
     active=running()
     listing={key:key for key in SERVICES}
     groups={}
     if action=='apps':
-        for key,app in apps().items():
+        catalog=apps()
+        names=[os.path.basename(a.get_executable() or '') for a in catalog.values()]
+        for key,app in catalog.items():
             label=app.get_display_name()
             if label.lower() in ('opencode','omniroute','rustdesk'):
                 continue
             listing[key]=label
             exe=os.path.basename(app.get_executable() or '')
-            if exe and exe not in ('env','sh','bash','flatpak','python3','java','gio','ptyxis','electron','snap','systemd-run'):
+            if exe and names.count(exe)==1 and exe not in ('env','sh','bash','flatpak','python3','java','gio','ptyxis','electron','snap','systemd-run'):
                 groups[key]=exe
     result=[]
     for key,label in listing.items():
         owned=unit(key) in active
         found=roots(records,key) if key in SERVICES else [
-            p for p in records.values() if eligible(p) and p['exe']==groups.get(key)
-            and records.get(p['ppid'],{}).get('exe')!=p['exe']]
+            p for p in records.values() if desktop_matches(p,key,groups.get(key))
+            and (p['ppid'] not in records or not desktop_matches(records[p['ppid']],key,groups.get(key)))]
         refs=[identity(p) for p in found if p['group']!=unit(key)]
-        result.append(dict(id=key,name=label,active=bool(owned or refs),own=owned,refs=refs))
+        owned_refs=[identity(p) for p in found if p['group']==unit(key)]
+        result.append(dict(id=key,name=label,active=bool(owned or refs),own=owned,refs=refs,internal=owned_refs))
     return result
 
 def manage(q):
@@ -161,25 +255,36 @@ def manage(q):
             return state
         argv=SERVICES.get(key)
         if not argv:
-            argv=['/usr/bin/gio','launch',apps()[key].get_filename()]
+            desktop=apps().get(DESKTOP.get(key,key))
+            if not desktop or not desktop.get_filename():
+                raise RuntimeError('Ярлык приложения недоступен в GNOME.')
+            argv=['/usr/bin/gio','launch',desktop.get_filename()]
         r=command('systemd-run','--user','--collect','--unit='+name,'--property=ExitType=cgroup',
                   '--property=TimeoutStopSec=8s','--working-directory='+str(HOME),'--',*argv)
         if r.returncode:
             raise RuntimeError('Не удалось запустить приложение. Проверь журнал systemd.')
     else:
-        if sorted(state['refs'])!=sorted(q.get('refs',[])) or state['own']!=q.get('own',True):
+        if (sorted(state['refs'])!=sorted(q.get('refs',[])) or state['own']!=q.get('own',True)
+                or ('internal' in q and sorted(q['internal'])!=sorted(state['internal']))):
             raise RuntimeError('Состав процессов изменился. Обнови список и повтори.')
-        if state['own'] and command('systemctl','--user','stop',name).returncode:
-            raise RuntimeError('Не удалось остановить группу.')
-        for ref in state['refs']:
-            terminate(ref)
-    time.sleep(.35)
-    return status()
+        graceful=key!='OmniRoute' and request_quit(key,state['refs']+state['internal'])
+        if not graceful:
+            if state['own'] and command('systemctl','--user','stop',name).returncode:
+                raise RuntimeError('Не удалось остановить группу.')
+            for ref in state['refs']:
+                terminate(ref)
+    for delay in (.25,.4,.7,1):
+        time.sleep(delay)
+        current=status()
+        if current['active']==(q['action']=='start'):
+            return current
+    return current
 
 def dashboard(action):
+    first=io_counts()
     before=read_cpu()
     old=snapshot() if action=='tasks' else {}
-    time.sleep(.23)
+    time.sleep(.32)
     records=snapshot()
     after=read_cpu()
     elapsed=max(1,after[0]-before[0])
@@ -187,6 +292,7 @@ def dashboard(action):
     result=dict(cpu=max(0,round(100*(1-(after[1]-before[1])/elapsed))),
                 ram=round(100*(1-mem['MemAvailable']/mem['MemTotal'])),
                 total=round(mem['MemTotal']/1048576,1),count=len(records))
+    result.update(io_rates(first,io_counts()))
     if action=='tasks':
         rows=[]
         for pid,p in records.items():
@@ -254,6 +360,8 @@ def store(q):
 
 def dispatch(q):
     action = q['action']
+    if action=='icons':
+        return desktop_icons(q['ids'])
     if action == 'save':
         return store(q)
     if action == 'files':

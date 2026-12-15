@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 test "$HOME" = /home/jackson && test "$(id -un)" = jackson || exit 1
 ip=${1:?Укажи IPv4 ноутбука в домашней сети}
-python3 -c 'import ipaddress,sys; a=ipaddress.IPv4Address(sys.argv[1]); assert any(a in ipaddress.ip_network(n) for n in ["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"])' "$ip"
+python3 -c 'import ipaddress,sys; a=ipaddress.IPv4Address(sys.argv[1]); assert str(a)=="127.0.0.1" or any(a in ipaddress.ip_network(n) for n in ["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"])' "$ip"
 umask 077
 dir="$HOME/.config/my-fedora"
 units="$HOME/.config/systemd/user"

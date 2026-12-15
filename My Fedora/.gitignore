@@ -6,3 +6,9 @@ __pycache__/
 .env
 *.key
 *.pem
+/Chats/
+/Photos/
+/Scans/
+/Downloads/
+/Documents/
+/APK/

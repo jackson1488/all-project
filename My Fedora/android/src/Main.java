@@ -153,7 +153,7 @@ public class Main extends Activity {
             switch(q.getString("action")){
                 case "pair":
                     String value=q.getString("value").trim().replaceAll("\\s+"," ");
-                    if(!value.matches("[0-9.]{7,15} [a-f0-9]{64} [a-f0-9]{48}") || !InetAddress.getByName(value.split(" ")[0]).isSiteLocalAddress())
+                    if(!value.matches("[0-9.]{7,15} [a-f0-9]{64} [a-f0-9]{48}") || !(value.startsWith("127.0.0.1 ") || InetAddress.getByName(value.split(" ")[0]).isSiteLocalAddress()))
                         return out.put("error","Нужен код из setup.sh");
                     prefs.edit().putString("pair",value).apply();break;
                 case "archive":

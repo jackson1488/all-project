@@ -25,7 +25,12 @@ public class Main extends Activity {
     SharedPreferences prefs;
     ExecutorService pool=Executors.newFixedThreadPool(2);
     String exportId;
-    final Uri cameraUri=Uri.parse("content://dev.myfedora.capture/page");
+    Access access;
+    Library library;
+    FrameLayout frame;
+    Scanner scanner;
+    String pending;
+    boolean picking;
 
     public void onCreate(Bundle b){
         super.onCreate(b);
@@ -34,13 +39,15 @@ public class Main extends Activity {
         if(b!=null)exportId=b.getString("pdf");
         web=new WebView(this);
         web.setBackgroundColor(0xff0a101b);
-        FrameLayout frame=new FrameLayout(this);
+        frame=new FrameLayout(this);
         frame.setBackgroundColor(0xff0a101b);
         frame.setOnApplyWindowInsetsListener((v,i)->{
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i.consumeSystemWindowInsets();
         });
         frame.addView(web);setContentView(frame);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        library=new Library(this);access=new Access(this,frame);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
@@ -75,17 +82,37 @@ public class Main extends Activity {
         if(b==null)throw new IOException();
         return b;
     }
+    void pick(){
+        picking=true;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),3);
+    }
     void capture(){
-        try{
-            new File(getCacheDir(),"page.jpg").delete();
-            Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,cameraUri);
-            i.setClipData(ClipData.newRawUri("scan",cameraUri));i.addFlags(3);
-            startActivityForResult(i,1);
-        }catch(Exception e){notice("Камера недоступна");}
+        if(!access.enabled||scanner!=null)return;
+        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=0){requestPermissions(new String[]{android.Manifest.permission.CAMERA},4);return;}
+        scanner=new Scanner(this);frame.addView(scanner);
+    }
+    public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
+        super.onRequestPermissionsResult(code,permissions,result);
+        if(code==4&&result.length>0&&result[0]==0)capture();else notice("Для съёмки разреши доступ к камере");
+    }
+    public void onBackPressed(){
+        if(scanner!=null)scanner.dismiss();else if(!access.enabled)super.onBackPressed();else js("backPage()");
+    }
+    void processPage()throws Exception{
+        File f=new File(getCacheDir(),"page.jpg");
+                    Bitmap b=decode(f,2600);
+                    int rot=new android.media.ExifInterface(f.getPath()).getAttributeInt("Orientation",1); int angle=rot==6?90:rot==8?270:rot==3?180:0;
+                    if(angle!=0){
+                        Matrix m=new Matrix();m.postRotate(angle);b=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);
+                    }
+                    File dst=page(System.currentTimeMillis()+".jpg");
+                    try(OutputStream out=new FileOutputStream(dst)){b.compress(Bitmap.CompressFormat.JPEG,90,out);}
+        library.register(dst);f.delete();
+        runOnUiThread(()->{if(access.enabled)js("showScan('"+dst.getName()+"')");else pending=dst.getName();});
     }
     protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(code==1)revokeUriPermission(cameraUri,3);
+        picking=false;
         if(result!=RESULT_OK)return;
         pool.execute(()->{
             try{
@@ -97,14 +124,7 @@ public class Main extends Activity {
                             while((n=source.read(block))!=-1){total+=n;if(total>32000000)throw new IOException();dest.write(block,0,n);}
                         }
                     }
-                    Bitmap b=decode(f,2600);
-                    int rot=new android.media.ExifInterface(f.getPath()).getAttributeInt("Orientation",1); int angle=rot==6?90:rot==8?270:rot==3?180:0;
-                    if(angle!=0){
-                        Matrix m=new Matrix();m.postRotate(angle);b=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);
-                    }
-                    File dst=page(System.currentTimeMillis()+".jpg");
-                    try(OutputStream out=new FileOutputStream(dst)){b.compress(Bitmap.CompressFormat.JPEG,90,out);}
-                    f.delete();js("showScan('"+dst.getName()+"')");
+                    processPage();
                 }else if(code==2){
                     PdfDocument pdf=new PdfDocument();try(OutputStream out=getContentResolver().openOutputStream(data.getData())){
                         int n=0;
@@ -126,39 +146,13 @@ public class Main extends Activity {
         com.jcraft.jsch.Session old=ssh;ssh=null;
         if(old!=null)old.disconnect();
     }
-    protected void onStop(){super.onStop();foreground=false;logout();}
-    protected void onRestart(){
-        super.onRestart();
-        js("if(['home','apps','tasks','files'].includes(screen))go(screen)");
+    protected void onStop(){
+        super.onStop();foreground=false;
+        if(scanner!=null)scanner.dismiss();
+        if(!picking)lock();
     }
-    void login(){
-        android.widget.LinearLayout form=new android.widget.LinearLayout(this);
-        form.setOrientation(1);form.setPadding(46,26,46,10);
-        android.widget.EditText host=new android.widget.EditText(this),user=new android.widget.EditText(this),
-            fingerprint=new android.widget.EditText(this),password=new android.widget.EditText(this);
-        host.setHint("Адрес ноутбука");host.setText(prefs.getString("host",""));
-        user.setHint("Пользователь Fedora");user.setText(prefs.getString("user",""));
-        fingerprint.setHint("SHA256 из ssh/fingerprint.sh");fingerprint.setText(prefs.getString("pin",""));
-        password.setHint("Пароль SSH");password.setInputType(129);
-        password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        for(android.widget.EditText field:new android.widget.EditText[]{host,user,fingerprint,password}){
-            field.setSingleLine(true);field.setSaveEnabled(false);form.addView(field);
-        }
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Войти по SSH").setView(form)
-          .setNegativeButton("Отмена",null).setPositiveButton("Войти",(d,w)->{
-            String address=host.getText().toString().trim(),name=user.getText().toString().trim(),pin=fingerprint.getText().toString().trim();
-            byte[] pass=password.getText().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            password.getText().clear();
-            if(!address.matches("[a-zA-Z0-9.:-]{1,253}") || !name.matches("[a-zA-Z0-9_-]{1,64}") || !pin.matches("SHA256:[A-Za-z0-9+/]{43}") || pass.length==0){
-                Arrays.fill(pass,(byte)0);notice("Проверь адрес, имя, отпечаток SHA256 и пароль");return;
-            }
-            logout();notice("Подключение по SSH…");
-            pool.execute(()->connect(address,name,pin,pass));
-          }).create();
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.show();
-    }
-    void connect(String address,String name,String pin,byte[] password){
+    void lock(){access.lock();logout();js("lockUI()");}
+    void connect(String address,String name,String pin,byte[] password,boolean enroll){
         com.jcraft.jsch.Session session=null;
         try{
             com.jcraft.jsch.JSch client=new com.jcraft.jsch.JSch();
@@ -186,15 +180,19 @@ public class Main extends Activity {
             session.connect(12000);
             
             final com.jcraft.jsch.Session live=session;
+            byte[] secret=enroll?password.clone():null;
             runOnUiThread(()->{
-                if(isDestroyed()||!foreground){live.disconnect();return;}
+                if(isDestroyed()||!foreground){live.disconnect();if(secret!=null)Arrays.fill(secret,(byte)0);return;}
                 logout();ssh=live;
-                prefs.edit().clear().putString("host",address).putString("user",name).putString("pin",pin).apply();
-                js("loggedIn()");
+                if(enroll||!address.equals(prefs.getString("host",""))||!name.equals(prefs.getString("user",""))||!pin.equals(prefs.getString("pin","")))access.clearBio();
+                prefs.edit().putString("host",address).putString("user",name).putString("pin",pin).apply();
+                if(enroll)access.biometric(secret);else access.opened();
             });
         }catch(Exception e){
             if(session!=null)session.disconnect();
-            notice("Не удалось войти. Проверь адрес, отпечаток и пароль SSH.");
+            String cause=String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
+            String msg=cause.contains("auth fail")?"Проверь пароль и имя пользователя.":cause.contains("hostkey")||cause.contains("host key")?"Отпечаток не совпадает. Проверь ноутбук.":"Нет подключения. Проверь адрес и сеть.";
+            runOnUiThread(()->access.error(msg));
         }finally{Arrays.fill(password,(byte)0);}
     }
     boolean foreground;
@@ -213,6 +211,7 @@ public class Main extends Activity {
     }
     class Bridge {
         @JavascriptInterface public void call(int id,String input){
+            if(!access.enabled)return;
             pool.execute(()->{
                 String response;
                 try{response=handle(new JSONObject(input)).toString();}
@@ -223,20 +222,20 @@ public class Main extends Activity {
         JSONObject handle(JSONObject q)throws Exception{
             JSONObject out=new JSONObject();
             switch(q.getString("action")){
-                case "login":runOnUiThread(Main.this::login);break;
-                case "logout":logout();break;
-                case "archive":
-                    String[] names=pages.list();Arrays.sort(names,Collections.reverseOrder());
-                    return out.put("list",new JSONArray(Arrays.asList(names)));
+                case "quit":runOnUiThread(()->moveTaskToBack(true));break;
+                case "logout":runOnUiThread(Main.this::lock);break;
+                case "forgetBio":access.clearBio();break;
+                case "profile":return out.put("host",prefs.getString("host","")).put("user",prefs.getString("user","")).put("bio",prefs.contains("sealed"));
+                case "archive":case "threads":case "openThread":case "saveThread":return library.query(q);
                 case "preview":
                     ByteArrayOutputStream buf=new ByteArrayOutputStream();
                     decode(page(q.getString("id")),1600).compress(Bitmap.CompressFormat.JPEG,85,buf);
                     return out.put("data",Base64.encodeToString(buf.toByteArray(),Base64.NO_WRAP));
-                case "photo":runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),3));break;
+                case "photo":runOnUiThread(Main.this::pick);break;
                 case "camera":runOnUiThread(Main.this::capture);break;
                 case "export":
                     exportId=q.getString("id");
-                    runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf").putExtra(Intent.EXTRA_TITLE,"My Fedora.pdf"),2));break;
+                    picking=true;runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf").putExtra(Intent.EXTRA_TITLE,"My Fedora.pdf"),2));break;
                 case "viewer":
                     Intent i=getPackageManager().getLaunchIntentForPackage("com.carriez.flutter_hbb");
                     if(i==null)return out.put("error","Установи RustDesk для Android");

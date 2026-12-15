@@ -1,4 +1,5 @@
 """One JSON request over an authenticated SSH channel."""
+import signal, time
 import base64, hashlib, http.client, json, os, sys, stat, subprocess
 from pathlib import Path
 
@@ -56,28 +57,148 @@ def running():
         raise RuntimeError('Сеанс systemd недоступен')
     return {line.split()[0] for line in r.stdout.splitlines() if line.split()}
 
-def manage(key, start):
-    if key in SERVICES:
-        argv = SERVICES[key]
-    else:
-        app = apps()[key]
-        if not app.get_filename():
-            raise ValueError()
-        argv = ['/usr/bin/gio','launch',app.get_filename()]
-    name = unit(key)
-    if (name in running()) != start:
-        if start:
-            r = command('systemd-run','--user','--collect','--unit='+name,'--property=ExitType=cgroup',
-                        '--property=TimeoutStopSec=8s','--working-directory='+str(HOME), '--', *argv)
-        else:
-            r = command('systemctl','--user','stop',name)
-        if r.returncode:
-            raise RuntimeError('Не удалось изменить состояние. Проверь журнал systemd и установку приложения.')
-    return {'active':name in running()}
+def read_cpu():
+    fields = list(map(int,Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
+    return sum(fields),fields[3]+fields[4]
 
-def tasks():
-    r = command('ps','-u',str(os.getuid()),'-o','pid=,rss=,pcpu=,comm=','--sort=-rss')
-    return [x.split(None,3) for x in r.stdout.splitlines() if len(x.split(None,3))==4][:150]
+def snapshot():
+    records={}
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid!=os.getuid():
+                continue
+            raw=(proc/'stat').read_text()
+            tail=raw.rsplit(')',1)[1].split()
+            if tail[0]=='Z':
+                continue
+            name=raw.split('(',1)[1].rsplit(')',1)[0]
+            group=(proc/'cgroup').read_text().strip().split('/')[-1]
+            exe=os.path.basename(os.readlink(proc/'exe'))
+            pid=int(proc.name)
+            records[pid]=dict(pid=pid,name=name,exe=exe,group=group,ppid=int(tail[1]),
+                token=tail[19],ram=int(tail[21])*os.sysconf('SC_PAGE_SIZE')//1024,
+                ticks=int(tail[11])+int(tail[12]))
+        except (OSError,ValueError,IndexError):
+            continue
+    return records
+
+def service(p):
+    exe=p['exe'].lower()
+    if exe in ('ai.opencode','opencode-cli','opencode','opencode-desktop'):
+        return 'OpenCode'
+    if exe in ('omniroute-desktop','omniroute') or p['name'].lower().startswith('omniroute ('):
+        return 'OmniRoute'
+    if exe=='rustdesk':
+        return 'RustDesk'
+    return None
+
+def eligible(p):
+    if p['pid'] in (1,os.getpid(),os.getppid()) or p['exe'] in (
+        'systemd','gnome-shell','gnome-session-binary','sshd','sshd-session','dbus-broker',
+        'dbus-daemon','pipewire','wireplumber','Xwayland','xdg-desktop-portal'):
+        return False
+    group=p['group']
+    return bool(service(p) or (group.startswith('app-') and group.endswith(('.scope','.service')))
+                or group.startswith('myfedora-'))
+
+def roots(records,key):
+    matches={pid:p for pid,p in records.items() if service(p)==key}
+    return [p for p in matches.values() if p['ppid'] not in matches]
+
+def identity(p):
+    return str(p['pid'])+'@'+p['token']
+
+def terminate(ref):
+    pid=int(ref.split('@')[0])
+    if pid<=1:
+        raise ValueError()
+    try:
+        fd=os.pidfd_open(pid)
+    except ProcessLookupError:
+        return
+    try:
+        p=snapshot().get(pid)
+        if not p or identity(p)!=ref or not eligible(p):
+            raise RuntimeError('Список изменился. Обнови диспетчер.')
+        signal.pidfd_send_signal(fd,signal.SIGTERM)
+    finally:
+        os.close(fd)
+
+def menu(action,records):
+    active=running()
+    listing={key:key for key in SERVICES}
+    groups={}
+    if action=='apps':
+        for key,app in apps().items():
+            label=app.get_display_name()
+            if label.lower() in ('opencode','omniroute','rustdesk'):
+                continue
+            listing[key]=label
+            exe=os.path.basename(app.get_executable() or '')
+            if exe and exe not in ('env','sh','bash','flatpak','python3','java','gio','ptyxis','electron','snap','systemd-run'):
+                groups[key]=exe
+    result=[]
+    for key,label in listing.items():
+        owned=unit(key) in active
+        found=roots(records,key) if key in SERVICES else [
+            p for p in records.values() if eligible(p) and p['exe']==groups.get(key)
+            and records.get(p['ppid'],{}).get('exe')!=p['exe']]
+        refs=[identity(p) for p in found if p['group']!=unit(key)]
+        result.append(dict(id=key,name=label,active=bool(owned or refs),own=owned,refs=refs))
+    return result
+
+def manage(q):
+    key=q['id']
+    mode='home' if key in SERVICES else 'apps'
+    def status():
+        return next(row for row in menu(mode,snapshot()) if row['id']==key)
+    state=status()
+    name=unit(key)
+    if q['action']=='start':
+        if state['active']:
+            return state
+        argv=SERVICES.get(key)
+        if not argv:
+            argv=['/usr/bin/gio','launch',apps()[key].get_filename()]
+        r=command('systemd-run','--user','--collect','--unit='+name,'--property=ExitType=cgroup',
+                  '--property=TimeoutStopSec=8s','--working-directory='+str(HOME),'--',*argv)
+        if r.returncode:
+            raise RuntimeError('Не удалось запустить приложение. Проверь журнал systemd.')
+    else:
+        if sorted(state['refs'])!=sorted(q.get('refs',[])) or state['own']!=q.get('own',True):
+            raise RuntimeError('Состав процессов изменился. Обнови список и повтори.')
+        if state['own'] and command('systemctl','--user','stop',name).returncode:
+            raise RuntimeError('Не удалось остановить группу.')
+        for ref in state['refs']:
+            terminate(ref)
+    time.sleep(.35)
+    return status()
+
+def dashboard(action):
+    before=read_cpu()
+    old=snapshot() if action=='tasks' else {}
+    time.sleep(.23)
+    records=snapshot()
+    after=read_cpu()
+    elapsed=max(1,after[0]-before[0])
+    mem={k:int(v.split()[0]) for k,v in (line.split(':') for line in Path('/proc/meminfo').read_text().splitlines())}
+    result=dict(cpu=max(0,round(100*(1-(after[1]-before[1])/elapsed))),
+                ram=round(100*(1-mem['MemAvailable']/mem['MemTotal'])),
+                total=round(mem['MemTotal']/1048576,1),count=len(records))
+    if action=='tasks':
+        rows=[]
+        for pid,p in records.items():
+            prev=old.get(pid)
+            ticks=p['ticks']-prev['ticks'] if prev and prev['token']==p['token'] else 0
+            if pid!=os.getpid():
+                rows.append(dict(pid=pid,name=p['name'],cpu=round(100*max(0,ticks)/elapsed,1),
+                                 ram=p['ram'],ref=identity(p) if eligible(p) else None))
+        result['tasks']=rows
+    if action in ('home','apps'):
+        result['apps']=menu(action,records)
+    return result
 
 def chat(q):
     cfg = json.loads((CONFIG/'model.json').read_text())
@@ -140,17 +261,12 @@ def dispatch(q):
     if action == 'chat':
         return chat(q)
     if action in ('start','stop'):
-        return manage(q['id'],action=='start')
-    if action == 'tasks':
-        return {'tasks':tasks()}
-    if action in ('home','apps'):
-        active = running()
-        listing = {k:k for k in SERVICES}
-        if action=='apps':
-            listing.update({k:v.get_display_name() for k,v in apps().items() if v.get_display_name().casefold() not in ('rustdesk','omniroute')})
-        mem = {k:int(v.split()[0]) for k,v in (line.split(':') for line in Path('/proc/meminfo').read_text().splitlines())}
-        return dict(ram=round(100*(1-mem['MemAvailable']/mem['MemTotal'])),load=round(os.getloadavg()[0],2),
-                    apps=[dict(id=k,name=v,active=unit(k) in active) for k,v in listing.items()])
+        return manage(q)
+    if action=='terminate':
+        terminate(q['ref'])
+        return {'requested':True}
+    if action in ('home','apps','tasks','metrics'):
+        return dashboard(action)
     raise ValueError()
 
 if __name__=='__main__':

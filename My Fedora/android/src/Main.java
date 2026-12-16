@@ -33,6 +33,7 @@ public class Main extends Activity {
     byte[] activePassword;
     boolean connecting,authBlocked;
     int reconnectDelay=1000;
+    volatile String iconScope="";
     volatile String connectionState="connecting";
     String exportId;
     Access access;
@@ -166,12 +167,16 @@ public class Main extends Activity {
     void rememberConnection(String address,String name,String pin,byte[] password){
         forgetConnection();
         activeProfile=new String[]{address,name,pin};
+        try{
+            byte[] profileKey=MessageDigest.getInstance("SHA-256").digest((name+"|"+pin).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            iconScope=Base64.encodeToString(profileKey,Base64.NO_WRAP);
+        }catch(java.security.NoSuchAlgorithmException ignored){iconScope="";}
         activePassword=password;
     }
     void forgetConnection(){
         reconnectHandler.removeCallbacks(reconnectCheck);
         if(activePassword!=null)Arrays.fill(activePassword,(byte)0);
-        activePassword=null;activeProfile=null;connecting=false;authBlocked=false;
+        activePassword=null;activeProfile=null;iconScope="";connecting=false;authBlocked=false;
         reconnectDelay=1000;
         connectionState="connecting";
     }
@@ -344,6 +349,17 @@ public class Main extends Activity {
                 case "forgetBio":access.clearBio();break;
                 case "enableBio":runOnUiThread(access::enableBio);break;
                 case "profile":return out.put("bio",prefs.contains("sealed"));
+                case "cachedIcons":
+                    String scope=iconScope;
+                    return out.put("icons",scope.isEmpty()?new JSONObject():library.icons(scope));
+                case "icons":case "apps":
+                    String catalogScope=iconScope;
+                    JSONObject data=new JSONObject(remote(q));
+                    if(!catalogScope.isEmpty()&&catalogScope.equals(iconScope)){
+                        if(data.has("icons"))library.storeIcons(catalogScope,data.getJSONObject("icons"));
+                        if(data.has("apps"))library.pruneIcons(catalogScope,data.getJSONArray("apps"));
+                    }
+                    return data;
                 case "archive":case "threads":case "openThread":case "saveThread":return library.query(q);
                 case "preview":
                     ByteArrayOutputStream buf=new ByteArrayOutputStream();

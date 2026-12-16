@@ -1,7 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s), main=$('main'), nav=$('nav');
 const paths={
- gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0.4.6 0 1 1 8 0',
+ back:'M15 5l-7 7 7 7 M8 12h13',
+ gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0 0 1 1 8 0',
  code:'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
  desktop:'M2 4h20v13H2z M12 17v4 M7 21h10',
  route:'M5 6v12M5 12c10 0 5-6 14-6M5 12c10 0 5 6 14 6 M16 3l3 3-3 3 M16 15l3 3-3 3',
@@ -9,7 +10,7 @@ const paths={
  terminal:'M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4',
  home:'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
  chat:'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5',
- camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0.4.6 0 1 1 8 0',
+ camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 0 1 1 8 0',
  files:'M2 5h8l2 3h10v12H2z M3 11h18',
  apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  link:'M9 15l6-6 M7 12l-2 2a4 4 0 0 0 6 6l3-3 M17 12l2-2a4 4 0 0 0-6-6l-3 3',
@@ -43,7 +44,7 @@ tabs.forEach((key,i)=>{
 });
 let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=false,mutating=false;
 const nameMap={home:'My Fedora',terminal:'Терминал',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',settings:'Настройки',threads:'История чатов'};
-function lockUI(){closeTerminal();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
+function lockUI(){closeTerminal();iconCache.clear();iconChecked.clear();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
 let sshState='connecting';
 const connectionLabels={
  connecting:'Подключаемся к Фёдору…',online:'Фёдор в сети',offline:'Фёдор недоступен. Повторяем автоматически.',
@@ -60,7 +61,16 @@ function connectionBadge(parent){
  const label=el('small',parent,'','connection-status');
  label.dataset.connection='';paintConnection();return label;
 }
-function loggedIn(){unlocked=true;sshState=Phone.connectionStatus();go('home')}
+function loggedIn(){
+ unlocked=true;sshState=Phone.connectionStatus();const generation=++iconGeneration;
+ iconCache.clear();iconChecked.clear();
+ request('cachedIcons').then(r=>{
+  if(!unlocked||iconGeneration!==generation||!r.icons)return;
+  for(const [id,value] of Object.entries(r.icons))if(!iconCache.has(id))iconCache.set(id,value);
+  redrawIcons();
+ });
+ go('home');
+}
 function connectionChanged(state){
  sshState=state;paintConnection();
  if(!unlocked||state!=='online')return;
@@ -79,7 +89,14 @@ function reset(key,title){
  closeTerminal();rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
  [...nav.children].forEach((e,i)=>e.classList.toggle('on',tabs[i]===key||(key==='tasks'&&i===4)||(key==='archive'&&i===3)||(key==='threads'&&i===1)));
- $('header strong').textContent=title||nameMap[key];$('#back').hidden=['home','chat','apps'].includes(key)||(key==='files'&&!path.length);$('#settings').hidden=key==='settings';
+ $('header strong').textContent=title||nameMap[key];
+ const isTerminal=key==='terminal';
+ nav.hidden=isTerminal;
+ const back=$('#back');
+ back.hidden=['home','chat','apps'].includes(key)||(key==='files'&&!path.length);
+ if(isTerminal)back.innerHTML=svg('back');else back.textContent='Назад';
+ $('#settings').hidden=key!=='home';
+
  $('header').classList.toggle('root',key==='home');return rev;
 }
 function item(parent,name,desc,icon){
@@ -99,26 +116,42 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.8');
+ el('small',main,'My Fedora  ·  0.4.9');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
  if(r.saved)note('Сохранено в My Fedora/'+r.saved);
 }
-const iconCache=new Map();
-async function iconsFor(data){
- const missing=data.map(a=>a.id).filter(id=>!iconCache.has(id));
- if(!missing.length)return;
- const res=await request('icons',{ids:missing});
- if(!res.icons)return;
- for(const id of missing)iconCache.set(id,res.icons[id]||'');
+const iconCache=new Map(),iconChecked=new Set();
+let iconGeneration=0;
+function redrawIcons(){
  for(const row of main.querySelectorAll('[data-app]'))renderIcon(row);
+}
+async function iconsFor(data){
+ const generation=iconGeneration;
+ const missing=data.map(a=>a.id).filter(id=>!iconChecked.has(id));
+ for(const id of missing)iconChecked.add(id);
+ for(let start=0;start<missing.length;start+=100){
+  const batch=missing.slice(start,start+100);
+  const res=await request('icons',{ids:batch});
+  if(!unlocked||generation!==iconGeneration)return;
+  if(!res.icons){for(const id of batch)iconChecked.delete(id);continue}
+  for(const [id,value] of Object.entries(res.icons))iconCache.set(id,value);
+  redrawIcons();
+ }
+}
+function pruneIcons(data){
+ const ids=new Set(data.map(app=>app.id));
+ for(const id of iconCache.keys())if(!ids.has(id)){iconCache.delete(id);iconChecked.delete(id)}
 }
 function renderIcon(row){
  const data=iconCache.get(row.dataset.app);
- if(!data||row.firstElementChild.tagName==='IMG')return;
- const img=new Image();img.alt='';img.className='appIcon';img.src='data:image/png;base64,'+data;
- row.firstElementChild.replaceWith(img);
+ if(!data)return;
+ const existing=row.firstElementChild;
+ const url='data:image/png;base64,'+data;
+ if(existing.tagName==='IMG'){if(existing.getAttribute('src')!==url)existing.src=url;return}
+ const img=new Image();img.alt='';img.className='appIcon';img.src=url;
+ existing.replaceWith(img);
 }
 function launch(parent,a){
  if(!a)return;
@@ -145,6 +178,7 @@ function filterList(data,paint){
  if(!matches.length)el('p',list,'Ничего не найдено');matches.forEach(a=>paint(list,a))};f.oninput();return f;
 }
 async function catalog(data,current){
+ pruneIcons(data);
  const sorted=arr=>arr.sort((a,b)=>Number(b.active)-Number(a.active)||a.name.localeCompare(b.name,'ru'));
  const f=filterList(sorted(data),launch);
  iconsFor(data);
@@ -154,7 +188,7 @@ async function catalog(data,current){
    const r=await request('apps');
    if(current!==rev||!unlocked||r.error)return;
    if(!mutating&&!$('dialog').open&&JSON.stringify(data)!==JSON.stringify(sorted(r.apps))){
-    data.splice(0,data.length,...r.apps);f.oninput();iconsFor(data);
+    data.splice(0,data.length,...r.apps);pruneIcons(data);f.oninput();iconsFor(data);
    }
   }
   if(current===rev)timer=setTimeout(refresh,5000);
@@ -401,7 +435,7 @@ function showTerminal(opencode){
  const host=el('div',area,'','terminal-host');
  const keys=el('div',area,'','terminal-keys');
  const term=new Terminal({
-  cursorBlink:true,scrollback:2000,fontSize:13,minimumContrastRatio:2,
+  cursorBlink:true,scrollback:2000,fontFamily:'monospace',fontSize:14,minimumContrastRatio:2,
   theme:{background:'#100d19',foreground:'#eee3fb',cursor:'#c690ff'}
  });
  const fit=new FitAddon.FitAddon();
@@ -423,6 +457,7 @@ function showTerminal(opencode){
   btn(keys,label,()=>send(code));
  }
  btn(keys,'Ctrl+C',()=>send('\x03'));
+ btn(keys,'Enter',()=>send('\r'));
  term.onData(send);
  term.onResize(({cols,rows})=>Phone.terminalResize(id,cols,rows));
  const resize=new ResizeObserver(()=>{if(terminalSession?.id===id)fit.fit()});

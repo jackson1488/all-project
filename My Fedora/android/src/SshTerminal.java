@@ -1,7 +1,9 @@
 package dev.myfedora;
 
 import android.util.Base64;
+import com.jcraft.jsch.Channel;
 import com.jcraft.jsch.ChannelShell;
+import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.Session;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -13,7 +15,7 @@ final class SshTerminal {
     private final Main activity;
     private final ThreadPoolExecutor controls=new ThreadPoolExecutor(
         1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(128));
-    private volatile ChannelShell shell;
+    private volatile Channel shell;
     private volatile int terminalId;
     private volatile boolean destroyed;
     private volatile Semaphore outputSlots;
@@ -35,21 +37,25 @@ final class SshTerminal {
                 emit(id,"terminalStatus","Ждём подключения к Фёдору");
                 return;
             }
-            ChannelShell channel=null;
+            Channel channel=null;
             try{
-                channel=(ChannelShell)ssh.openChannel("shell");
-                channel.setPty(true);
-                channel.setPtyType("xterm-256color",bound(columns,20,240),bound(rows,5,120),0,0);
+                int cols=bound(columns,20,240),lines=bound(rows,5,120);
+                if(opencode){
+                    ChannelExec exec=(ChannelExec)ssh.openChannel("exec");
+                    channel=exec;
+                    exec.setCommand("if [ -x \"$HOME/.local/bin/opencode\" ]; then exec \"$HOME/.local/bin/opencode\"; fi; exec opencode");
+                    exec.setPty(true);exec.setPtyType("xterm-256color",cols,lines,0,0);
+                }else{
+                    ChannelShell interactive=(ChannelShell)ssh.openChannel("shell");
+                    channel=interactive;
+                    interactive.setPty(true);interactive.setPtyType("xterm-256color",cols,lines,0,0);
+                }
                 InputStream incoming=channel.getInputStream();
                 channel.connect(5000);
                 if(terminalId!=id||destroyed){channel.disconnect();return;}
                 shell=channel;
-                if(opencode){
-                    OutputStream outgoing=channel.getOutputStream();
-                    outgoing.write("\"$HOME/.local/bin/opencode\"\n".getBytes(StandardCharsets.UTF_8));outgoing.flush();
-                }
                 emit(id,"terminalStatus","");
-                ChannelShell current=channel;
+                Channel current=channel;
                 Semaphore slots=new Semaphore(8);outputSlots=slots;
                 new Thread(()->stream(id,current,incoming,slots),"myfedora-ssh-terminal").start();
             }catch(Exception error){
@@ -62,7 +68,7 @@ final class SshTerminal {
     void input(int id,String data){
         if(data.length()>16384)return;
         enqueue(()->{
-            ChannelShell channel=shell;
+            Channel channel=shell;
             if(terminalId!=id||channel==null||!channel.isConnected())return;
             try{
                 OutputStream outgoing=channel.getOutputStream();
@@ -73,9 +79,11 @@ final class SshTerminal {
 
     void resize(int id,int columns,int rows){
         enqueue(()->{
-            ChannelShell channel=shell;
-            if(terminalId==id&&channel!=null&&channel.isConnected())
-                channel.setPtySize(bound(columns,20,240),bound(rows,5,120),0,0);
+            Channel channel=shell;
+            if(terminalId!=id||channel==null||!channel.isConnected())return;
+            int cols=bound(columns,20,240),lines=bound(rows,5,120);
+            if(channel instanceof ChannelExec)((ChannelExec)channel).setPtySize(cols,lines,0,0);
+            else if(channel instanceof ChannelShell)((ChannelShell)channel).setPtySize(cols,lines,0,0);
         });
     }
 
@@ -87,7 +95,7 @@ final class SshTerminal {
         if(terminalId==id&&slots!=null)slots.release();
     }
 
-    private void stream(int id,ChannelShell channel,InputStream incoming,Semaphore slots){
+    private void stream(int id,Channel channel,InputStream incoming,Semaphore slots){
         byte[] buffer=new byte[8192];
         try{
             int n;
@@ -114,11 +122,11 @@ final class SshTerminal {
     }
     void close(){
         terminalId=0;
-        ChannelShell current=shell;
+        Channel current=shell;
         if(current!=null)current.disconnect();
     }
     private void closeShell(){
-        ChannelShell current=shell;shell=null;
+        Channel current=shell;shell=null;
         if(current!=null)current.disconnect();
     }
     void destroy(){

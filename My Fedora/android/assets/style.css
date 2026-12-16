@@ -144,3 +144,4 @@ main[data-page=terminal]{
 .terminal-keys button.on{background:#7044a4}
 .terminal-actions{margin:0 0 10px}
 .connection-status{margin:7px 0 12px}
+main[data-page=terminal]{bottom:0;padding-bottom:8px}

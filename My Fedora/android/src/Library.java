@@ -11,11 +11,40 @@ final class Library {
         db=a.openOrCreateDatabase("library.sqlite",0,null);
         db.execSQL("CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY, size INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS threads(id INTEGER PRIMARY KEY,title TEXT,body TEXT,updated INTEGER)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS app_icons(profile TEXT, id TEXT, png TEXT, PRIMARY KEY(profile,id))");
         File[] files=a.pages.listFiles();
         if(files!=null)for(File f:files)if(f.getName().matches("[0-9]{13}\\.jpg"))register(f);
     }
     void register(File file){
         db.execSQL("INSERT OR REPLACE INTO pages VALUES (?,?)",new Object[]{file.getName(),file.length()});
+    }
+    JSONObject icons(String profile)throws JSONException{
+        JSONObject result=new JSONObject();
+        try(Cursor c=db.rawQuery("SELECT id,png FROM app_icons WHERE profile=?",new String[]{profile})){
+            while(c.moveToNext())result.put(c.getString(0),c.getString(1));
+        }
+        return result;
+    }
+    void storeIcons(String profile,JSONObject icons)throws JSONException{
+        java.util.Iterator<String> keys=icons.keys();
+        db.beginTransaction();
+        try{
+            while(keys.hasNext()){
+                String id=keys.next(),png=icons.getString(id);
+                if(id.length()<=300&&png.startsWith("iVBORw0KGgo")&&png.length()<=44000)
+                    db.execSQL("INSERT OR REPLACE INTO app_icons VALUES (?,?,?)",new Object[]{profile,id,png});
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    void pruneIcons(String profile,JSONArray catalog)throws JSONException{
+        java.util.HashSet<String> installed=new java.util.HashSet<>();
+        for(int i=0;i<catalog.length();i++)installed.add(catalog.getJSONObject(i).getString("id"));
+        try(Cursor c=db.rawQuery("SELECT id FROM app_icons WHERE profile=?",new String[]{profile})){
+            java.util.ArrayList<String> removed=new java.util.ArrayList<>();
+            while(c.moveToNext())if(!installed.contains(c.getString(0)))removed.add(c.getString(0));
+            for(String id:removed)db.delete("app_icons","profile=? AND id=?",new String[]{profile,id});
+        }
     }
     JSONObject query(JSONObject q)throws Exception{
         JSONObject out=new JSONObject();JSONArray list=new JSONArray();

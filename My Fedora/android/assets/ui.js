@@ -43,7 +43,7 @@ tabs.forEach((key,i)=>{
  if(i===2)b.setAttribute('aria-label','Сканировать документ');
 });
 let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=false,mutating=false;
-const nameMap={home:'My Fedora',terminal:'Терминал',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',settings:'Настройки',threads:'История чатов'};
+const nameMap={home:'My Fedora',terminal:'Терминал',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',fileview:'Просмотр',filemove:'Переместить',settings:'Настройки',threads:'История чатов'};
 function lockUI(){closeTerminal();iconCache.clear();iconChecked.clear();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
 let sshState='connecting';
 const connectionLabels={
@@ -79,7 +79,13 @@ function connectionChanged(state){
 }
 function backPage(){
  if($('dialog').open)return $('dialog').close();
- if(screen==='files'&&path.length){path.pop();return go('files')}
+ if(screen==='fileview'){closeFilePreview();return}
+ if(screen==='filemove'){go('files');return}
+ if(screen==='files'&&fileSource){
+  const parts=filePaths[fileSource];
+  if(parts.length)fileForward[fileSource].push(parts.pop());else fileSource=null;
+  return go('files');
+ }
  if(screen==='home')return request('quit');
  go(({archive:'files',threads:'chat'})[screen]||'home');
 }
@@ -90,10 +96,12 @@ function reset(key,title){
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
  [...nav.children].forEach((e,i)=>e.classList.toggle('on',tabs[i]===key||(key==='tasks'&&i===4)||(key==='archive'&&i===3)||(key==='threads'&&i===1)));
  $('header strong').textContent=title||nameMap[key];
+ const fullFile=key==='fileview'||key==='filemove';
  const isTerminal=key==='terminal';
- nav.hidden=isTerminal;
+ nav.hidden=isTerminal||fullFile;
+ $('header').hidden=fullFile;
  const back=$('#back');
- back.hidden=['home','chat','apps'].includes(key)||(key==='files'&&!path.length);
+ back.hidden=['home','chat','apps'].includes(key)||key==='files';
  if(isTerminal)back.innerHTML=svg('back');else back.textContent='Назад';
  $('#settings').hidden=key!=='home';
 
@@ -116,7 +124,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.9');
+ el('small',main,'My Fedora  ·  0.5.0');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -346,11 +354,7 @@ async function go(key){
   }return;
  }
  if(key==='home'||key==='tasks')return watch(key,current);
- if(key==='files'){
-  btn(main,'Мои сканы на телефоне',()=>go('archive'),'wide primary','doc');
-  el('h2',main,'/home/jackson/'+path.join('/'));
-  if(path.length)btn(main,'На уровень выше',()=>{path.pop();go('files')},'wide');
- }
+ if(key==='files')return filesScreen(current);
  if(key==='apps')btn(main,'Диспетчер задач',()=>go('tasks'),'wide primary','tasks');
  const wait=connectionBadge(main);wait.classList.add('waiting-remote');
  const r=await request(key,key==='files'?{path}:{});
@@ -358,15 +362,155 @@ async function go(key){
  if(r.error){if(!r.connection){wait.remove();btn(main,'Повторить',()=>go(key),'wide')}return}
  wait.remove();
  if(key==='apps')return catalog(r.apps,current);
- if(key==='files')filterList(r.items,(list,a)=>{
-   const e=item(list,a.name,a.folder?'Папка':Math.ceil(a.bytes/1024)+' КБ',a.folder?'files':'doc');
-   if(a.folder)btn(e,'Открыть',()=>{path.push(a.name);go('files')});
-   else btn(e,'На ПК',()=>confirmAction('Открыть файл на Фёдоре?',a.name,async()=>{
-    const result=await request('open_file',{path:[...path],name:a.name});
-    if(result.opened)note('Открыто на Фёдоре');
-   }));
- });
  btn(main,'Обновить',()=>go(key),'wide','refresh');
+}
+let fileSource=null;
+const filePaths={device:[],jackson:[]},fileForward={device:[],jackson:[]};
+const fileTitle=name=>name==='Screenshots'?'Мои скриншоты':name;
+function refreshFiles(){if(unlocked&&screen==='files')go('files')}
+function browse(source,parts=[]){
+ fileSource=source;filePaths[source]=parts;fileForward[source]=[];go('files');
+}
+function fileRequest(action,source,parts,extra={}){
+ return request(action,{local:source==='device',path:[...parts],...extra});
+}
+function fileSize(size){
+ if(size>=1048576)return (size/1048576).toFixed(1)+' МБ';
+ if(size>=1024)return Math.round(size/1024)+' КБ';
+ return size+' Б';
+}
+function nameDialog(title,initial,accept){
+ const dialog=$('dialog');$('dialog h2').textContent=title;$('dialog p').textContent='';
+ const input=el('input',$('dialog p'));
+ input.value=initial;input.placeholder='Имя';input.setAttribute('aria-label','Имя');
+ $('#no').onclick=()=>dialog.close();
+ $('#yes').onclick=()=>{const name=input.value.trim();if(!name)return;dialog.close();accept(name)};
+ dialog.showModal();input.focus();input.select();
+}
+async function filesScreen(current){
+ if(!fileSource){
+  btn(main,'Каталог jackson',()=>browse('jackson'),'wide primary','files');
+  btn(main,'Мои файлы',()=>browse('device'),'wide','doc');
+  btn(main,'Мои скриншоты',()=>browse('device',['Screenshots']),'wide','desktop');
+  btn(main,'Мои сканы',()=>go('archive'),'wide','camera');
+  return;
+ }
+ const source=fileSource,parts=[...filePaths[source]];
+ const bar=el('div',main,'','file-location');
+ const up=btn(bar,'↑',backPage,'file-up');up.setAttribute('aria-label','На уровень выше');
+ const down=btn(bar,'↓',()=>{filePaths[source].push(fileForward[source].pop());go('files')},'file-up');
+ down.disabled=!fileForward[source].length;down.setAttribute('aria-label','Вернуться в открытую папку');
+ el('b',bar,[source==='device'?'Мои файлы':'jackson',...parts.map(fileTitle)].join(' / '));
+ const actions=el('div',main,'','row');
+ if(source==='device')btn(actions,'Добавить файл',()=>request('importLocal',{screenshots:parts[0]==='Screenshots',path:parts}),'','doc');
+ btn(actions,'Новая папка',()=>nameDialog('Новая папка','',async name=>{
+  const r=await fileRequest('mkdir',source,parts,{name});if(r.created&&current===rev)go('files');
+ }),'','files');
+ const wait=source==='jackson'?connectionBadge(main):el('p',main,'Открываем папку…');
+ wait.classList.add('waiting-remote');
+ const r=await fileRequest('files',source,parts);
+ if(current!==rev)return;
+ if(r.error){
+  if(!r.connection){wait.remove();btn(main,'Повторить',refreshFiles,'wide','refresh')}
+  return;
+ }
+ wait.remove();
+ if(!r.items.length){el('p',main,'Папка пуста');return}
+ const entries=[...r.items].sort((a,b)=>Number(b.folder)-Number(a.folder));
+ filterList(entries,(list,file)=>{
+  const row=item(list,fileTitle(file.name),file.folder?'Папка':fileSize(file.bytes),file.folder?'files':'doc');
+  const open=()=>file.folder?browse(source,[...parts,file.name]):openFile(source,parts,file.name);
+  btn(row,'Открыть',open);
+  if(!file.folder){
+   const more=btn(row,'⋯',()=>fileActions(source,parts,file.name),'file-more');
+   more.setAttribute('aria-label','Действия с файлом '+file.name);
+  }
+ });
+}
+function fileActions(source,parts,name){
+ const current=rev;
+ const dialog=$('dialog');
+ $('dialog h2').textContent=name;
+ const body=$('dialog p');body.replaceChildren();
+ $('#yes').hidden=true;$('#no').textContent='Закрыть';
+ dialog.addEventListener('close',()=>{$('#yes').hidden=false;$('#no').textContent='Отмена'},{once:true});
+ const pick=operation=>{dialog.close();setTimeout(operation,0)};
+ btn(body,'Переименовать',()=>pick(()=>nameDialog('Переименовать',name,async newName=>{
+  if(newName===name)return;
+  const r=await fileRequest('move_file',source,parts,{name,newName,destination:parts});
+  if(r.moved&&current===rev)go('files');
+ })),'wide');
+ btn(body,'Переместить',()=>pick(()=>movePicker(source,parts,name,[])),'wide');
+ if(source==='jackson')btn(body,'Открыть на Фёдоре',()=>pick(async()=>{
+  const r=await fileRequest('open_file',source,parts,{name});
+  if(r.opened)note('Открыто на Фёдоре');
+ }),'wide');
+ $('#no').onclick=()=>dialog.close();dialog.showModal();
+}
+async function movePicker(source,parts,name,destination){
+ const current=reset('filemove');
+ const actions=el('div',main,'','full-file-actions');
+ btn(actions,'×',()=>go('files')).setAttribute('aria-label','Отмена');
+ if(destination.length)btn(actions,'↑',()=>movePicker(source,parts,name,destination.slice(0,-1))).setAttribute('aria-label','На уровень выше');
+ el('h2',main,'Куда переместить файл');
+ el('p',main,[source==='jackson'?'jackson':'Мои файлы',...destination.map(fileTitle)].join(' / '));
+ const submit=btn(main,'Переместить сюда',async()=>{
+  submit.disabled=true;
+  const r=await fileRequest('move_file',source,parts,{name,destination});
+  if(r.moved){note('Файл перемещён');go('files')}else submit.disabled=false;
+ },'wide primary');
+ submit.disabled=JSON.stringify(parts)===JSON.stringify(destination);
+ const result=await fileRequest('files',source,destination);
+ if(rev!==current||!result.items)return;
+ for(const entry of result.items.filter(item=>item.folder)){
+  btn(main,fileTitle(entry.name),()=>movePicker(source,parts,name,[...destination,entry.name]),'wide','files');
+ }
+}
+let fileEdit=null;
+function closeFilePreview(){
+ const editor=fileEdit;
+ if(editor&&editor.field.value!==editor.saved){
+  confirmAction('Закрыть файл?', 'Изменения ещё не сохранены.',finishFilePreview);
+  return;
+ }
+ finishFilePreview();
+}
+function finishFilePreview(){
+ fileEdit=null;request('clearPreview');go('files');
+}
+async function openFile(source,parts,name){
+ const current=reset('fileview');
+ fileEdit=null;
+ const controls=el('div',main,'','full-file-actions');
+ btn(controls,'×',closeFilePreview).setAttribute('aria-label','Закрыть просмотр');
+ const loading=el('p',main,'Открываем файл…');
+ const result=await fileRequest('previewFile',source,parts,{name});
+ if(current!==rev)return;
+ loading.remove();
+ if(result.error){
+  el('p',main,result.error);
+  if(source==='jackson')btn(main,'Открыть на Фёдоре',()=>fileRequest('open_file',source,parts,{name}),'wide','desktop');
+  return;
+ }
+ if(result.kind==='photo'){
+  const image=el('img',main,'','full-file-photo');
+  image.alt=name;image.src='data:image/jpeg;base64,'+result.image;
+ }else if(result.kind==='video'){
+  btn(main,'Воспроизвести',()=>request('playVideo',{id:result.id}),'wide primary','play');
+  request('playVideo',{id:result.id});
+ }else{
+  const editor=el('textarea',main,'','full-file-editor');
+  editor.value=result.text;editor.setAttribute('aria-label',name);
+  const state={field:editor,saved:result.text,version:result.version};fileEdit=state;
+  const save=btn(controls,'Сохранить',async()=>{
+   const text=editor.value;
+   save.disabled=true;
+   const r=await fileRequest('edit_file',source,parts,{name,text,version:state.version});
+   if(r.saved){state.saved=text;state.version=r.version;note('Файл сохранён')}
+   save.disabled=editor.value===state.saved;
+  },'primary');
+  save.disabled=true;editor.oninput=()=>save.disabled=editor.value===state.saved;
+ }
 }
 async function archive(current){
  btn(main,'Снять страницу',()=>request('camera'),'wide primary','camera');

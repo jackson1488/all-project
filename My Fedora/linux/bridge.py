@@ -2,6 +2,7 @@
 import signal, time
 import base64, hashlib, http.client, json, os, sys, stat, subprocess
 from pathlib import Path
+from contextlib import contextmanager
 
 HOME = Path('/home/jackson')
 CONFIG = HOME / '.config/my-fedora'
@@ -73,6 +74,79 @@ def files(path):
         return out[:1000]
     finally:
         os.close(fd)
+
+@contextmanager
+def readable(path,name):
+    parent=open_directory(path)
+    try:
+        fd=os.open(safe_name(name),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+        with os.fdopen(fd,'rb') as stream:
+            st=os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or mount_id(fd)!=mount_id(parent):
+                raise PermissionError()
+            yield parent,stream,st
+    finally:
+        os.close(parent)
+
+def file_version(st):
+    return f'{st.st_ino}:{st.st_size}:{st.st_mtime_ns}'
+
+def read_file(q):
+    with readable(q['path'],q['name']) as (_,stream,st):
+        offset=q.get('offset',0)
+        if not isinstance(offset,int) or offset<0 or offset>st.st_size:
+            raise ValueError()
+        version=file_version(st)
+        if q.get('version',version)!=version:
+            raise RuntimeError('Файл изменился. Открой его снова.')
+        stream.seek(offset)
+        data=stream.read(512*1024)
+        return dict(chunk=base64.b64encode(data).decode(),size=st.st_size,version=version)
+
+def edit_file(q):
+    name=safe_name(q['name'])
+    data=q['text'].encode('utf8')
+    limit=1024*1024
+    if len(data)>limit:
+        raise RuntimeError('Текст превышает 1 МБ.')
+    with readable(q['path'],name) as (parent,stream,st):
+        if st.st_size>limit or file_version(st)!=q['version']:
+            raise RuntimeError('Файл изменился. Открой его снова.')
+        stream.read().decode('utf8')
+        import secrets
+        temporary='.myfedora-'+secrets.token_hex(12)
+        fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600,dir_fd=parent)
+        try:
+            with os.fdopen(fd,'wb') as output:
+                output.write(data);output.flush()
+                os.fchmod(output.fileno(),stat.S_IMODE(st.st_mode)&0o777)
+                os.fsync(output.fileno())
+            if file_version(os.stat(name,dir_fd=parent,follow_symlinks=False))!=q['version']:
+                raise RuntimeError('Файл изменился. Открой его снова.')
+            os.rename(temporary,name,src_dir_fd=parent,dst_dir_fd=parent)
+            return {'saved':True,'version':file_version(os.stat(name,dir_fd=parent,follow_symlinks=False))}
+        finally:
+            try:os.unlink(temporary,dir_fd=parent)
+            except FileNotFoundError:pass
+
+def move_file(q):
+    import ctypes, errno
+    name=safe_name(q['name'])
+    new_name=safe_name(q.get('newName',name))
+    with readable(q['path'],name) as (source,_,st):
+        dest=open_directory(q['destination'])
+        try:
+            if file_version(os.stat(name,dir_fd=source,follow_symlinks=False))!=file_version(st):
+                raise RuntimeError('Файл изменился. Обнови список.')
+            rename=ctypes.CDLL(None,use_errno=True).renameat2
+            rename.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+            if rename(source,os.fsencode(name),dest,os.fsencode(new_name),1)!=0:
+                if ctypes.get_errno()==errno.EEXIST:
+                    raise RuntimeError('В этой папке уже есть файл с таким именем.')
+                raise RuntimeError('Не удалось переместить файл.')
+            return {'moved':True}
+        finally:
+            os.close(dest)
 
 def apps():
     from gi.repository import Gio
@@ -431,6 +505,21 @@ def dispatch(q):
         return desktop_icons(q['ids'])
     if action == 'save':
         return store(q)
+    if action=='mkdir':
+        parent=open_directory(q['path'])
+        try:
+            os.mkdir(safe_name(q['name']),0o700,dir_fd=parent)
+            return {'created':True}
+        except FileExistsError:
+            raise RuntimeError('Такое имя уже занято.')
+        finally:
+            os.close(parent)
+    if action=='read_file':
+        return read_file(q)
+    if action=='edit_file':
+        return edit_file(q)
+    if action=='move_file':
+        return move_file(q)
     if action=='open_file':
         return open_file_on_desktop(q['path'],q['name'])
     if action == 'files':

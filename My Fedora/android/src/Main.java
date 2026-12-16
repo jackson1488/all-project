@@ -38,6 +38,10 @@ public class Main extends Activity {
     String exportId;
     Access access;
     Library library;
+    MobileFiles mobileFiles;
+    FrameLayout movieOverlay;
+    JSONArray importPath;
+    android.widget.VideoView moviePlayer;
     FrameLayout frame;
     Scanner scanner;
     String pending;
@@ -59,7 +63,7 @@ public class Main extends Activity {
             return i.consumeSystemWindowInsets();
         });
         frame.addView(web);setContentView(frame);
-        library=new Library(this);access=new Access(this,frame);
+        library=new Library(this);mobileFiles=new MobileFiles(this);access=new Access(this,frame);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
@@ -94,6 +98,32 @@ public class Main extends Activity {
         if(b==null)throw new IOException();
         return b;
     }
+    void importLocal(boolean screenshots,JSONArray path){
+        importPath=path;
+        picking=true;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(screenshots?"image/*":"*/*"),screenshots?7:6);
+    }
+    void playVideo(String id){
+        File path=mobileFiles.video(id);
+        if(path==null||!access.enabled)return;
+        movieOverlay=new FrameLayout(this);movieOverlay.setBackgroundColor(Color.BLACK);
+        moviePlayer=new android.widget.VideoView(this);
+        movieOverlay.addView(moviePlayer,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        android.widget.MediaController controller=new android.widget.MediaController(this);
+        controller.setAnchorView(movieOverlay);moviePlayer.setMediaController(controller);
+        moviePlayer.setVideoURI(Uri.fromFile(path));
+        android.widget.Button close=new android.widget.Button(this);
+        close.setText("×");close.setContentDescription("Закрыть видео");
+        close.setOnClickListener(v->stopVideo());
+        movieOverlay.addView(close,new FrameLayout.LayoutParams(135,120,Gravity.TOP|Gravity.LEFT));
+        frame.addView(movieOverlay);moviePlayer.start();
+    }
+    void stopVideo(){
+        if(movieOverlay==null)return;
+        moviePlayer.stopPlayback();frame.removeView(movieOverlay);
+        movieOverlay=null;moviePlayer=null;
+    }
     void pick(){
         picking=true;
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),3);
@@ -113,7 +143,7 @@ public class Main extends Activity {
         if(code==4&&result.length>0&&result[0]==0)capture();else notice("Для съёмки разреши доступ к камере");
     }
     public void onBackPressed(){
-        if(scanner!=null)scanner.dismiss();else if(!access.enabled)super.onBackPressed();else js("backPage()");
+        if(movieOverlay!=null)stopVideo();else if(scanner!=null)scanner.dismiss();else if(!access.enabled)super.onBackPressed();else js("backPage()");
     }
     void processPage()throws Exception{
         File f=new File(getCacheDir(),"page.jpg");
@@ -133,7 +163,10 @@ public class Main extends Activity {
         if(result!=RESULT_OK)return;
         pool.execute(()->{
             try{
-                if(code==1 || code==3){
+                if(code==6||code==7){
+                    mobileFiles.importFile(data.getData(),importPath==null?new JSONArray():importPath);
+                    js("refreshFiles()");
+                }else if(code==1 || code==3){
                     File f=new File(getCacheDir(),"page.jpg");
                     if(code==3){
                         try(InputStream source=getContentResolver().openInputStream(data.getData()); OutputStream dest=new FileOutputStream(f)){
@@ -155,7 +188,7 @@ public class Main extends Activity {
                     }
                     finally{pdf.close();} notice("PDF сохранён");
                 }
-            }catch(Exception e){notice("Не удалось сохранить документ");}
+            }catch(Exception e){notice(e instanceof IOException&&e.getMessage()!=null?e.getMessage():"Не удалось сохранить документ");}
         });
     }
     volatile com.jcraft.jsch.Session ssh;
@@ -217,7 +250,7 @@ public class Main extends Activity {
             ?"Отпечаток SSH изменился":"Ждём подключения к Фёдору").put("connection",state);
     }
     protected void onStop(){
-        super.onStop();foreground=false;
+        super.onStop();foreground=false;stopVideo();mobileFiles.clearPreview();
         if(scanner!=null)scanner.dismiss();
         if(!picking)lock();
     }
@@ -336,6 +369,7 @@ public class Main extends Activity {
             pool.execute(()->{
                 String response;
                 try{response=handle(new JSONObject(input)).toString();}
+                catch(IOException e){response="{\"error\":"+JSONObject.quote(String.valueOf(e.getMessage()))+"}";}
                 catch(Exception e){response="{\"error\":\"Нет соединения или запрос отклонён. Проверь код и сеть.\"}";}
                 js("reply("+id+","+JSONObject.quote(response)+")");
             });
@@ -360,6 +394,15 @@ public class Main extends Activity {
                         if(data.has("apps"))library.pruneIcons(catalogScope,data.getJSONArray("apps"));
                     }
                     return data;
+                case "importLocal":
+                    JSONArray selected=q.getJSONArray("path");
+                    runOnUiThread(()->importLocal(q.optBoolean("screenshots"),selected));break;
+                case "previewFile":return mobileFiles.preview(q);
+                case "playVideo":
+                    String videoId=q.getString("id");runOnUiThread(()->playVideo(videoId));break;
+                case "clearPreview":mobileFiles.clearPreview();break;
+                case "files":case "edit_file":case "move_file":case "mkdir":
+                    return q.optBoolean("local")?mobileFiles.local(q):new JSONObject(remote(q));
                 case "archive":case "threads":case "openThread":case "saveThread":return library.query(q);
                 case "preview":
                     ByteArrayOutputStream buf=new ByteArrayOutputStream();

@@ -145,3 +145,11 @@ main[data-page=terminal]{
 .terminal-actions{margin:0 0 10px}
 .connection-status{margin:7px 0 12px}
 main[data-page=terminal]{bottom:0;padding-bottom:8px}
+.file-location,.full-file-actions{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.file-location b{font-size:14px}
+.file-up,.file-more{flex:none;min-width:42px;min-height:42px;padding:4px 10px}
+main[data-page=fileview],main[data-page=filemove]{padding:12px;min-height:100dvh}
+main[data-page=fileview]{display:flex;flex-direction:column}
+.full-file-actions{justify-content:space-between}
+.full-file-photo{max-height:calc(100dvh - 85px);width:100%;object-fit:contain;flex:1}
+.full-file-editor{flex:1;min-height:calc(100dvh - 86px);resize:none;border:0;font:14px/1.55 monospace}

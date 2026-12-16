@@ -4,7 +4,7 @@
     <string name="schedule">Жүгүртмө</string>
     <string name="journal">Журнал</string>
     <string name="reports">Отчёттор</string>
-    <string name="chats">Каттар</string>
+    <string name="messages">Билдирүүлөр</string>
     <string name="settings">Жөндөөлөр</string>
     <string name="password">Сырсөз</string>
     <string name="sign_in">Кирүү</string>
@@ -79,4 +79,10 @@
     <string name="group_room">Топтун чаты</string>
     <string name="attach_document">Документ тиркөө</string>
     <string name="invalid_document">8 МБ чейинки колдоого алынган документти тандаңыз.</string>
+    <string name="subject">Сабак</string>
+    <string name="date">Күнү</string>
+    <string name="export_pdf">PDF жүктөп алуу</string>
+    <string name="export_complete">PDF сакталды</string>
+    <string name="export_failed">PDF сактоо мүмкүн болбоду</string>
+    <string name="pdf_page">Бет %1$d</string>
 </resources>

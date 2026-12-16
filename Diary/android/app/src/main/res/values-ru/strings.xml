@@ -4,7 +4,7 @@
     <string name="schedule">Расписание</string>
     <string name="journal">Журнал</string>
     <string name="reports">Отчёты</string>
-    <string name="chats">Чаты</string>
+    <string name="messages">Сообщения</string>
     <string name="settings">Настройки</string>
     <string name="password">Пароль</string>
     <string name="sign_in">Войти</string>
@@ -79,4 +79,10 @@
     <string name="group_room">Чат группы</string>
     <string name="attach_document">Прикрепить документ</string>
     <string name="invalid_document">Выберите поддерживаемый документ до 8 МБ.</string>
+    <string name="subject">Предмет</string>
+    <string name="date">Дата</string>
+    <string name="export_pdf">Скачать PDF</string>
+    <string name="export_complete">PDF сохранён</string>
+    <string name="export_failed">Не удалось сохранить PDF</string>
+    <string name="pdf_page">Страница %1$d</string>
 </resources>

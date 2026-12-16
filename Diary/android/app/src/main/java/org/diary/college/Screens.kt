@@ -1,6 +1,7 @@
 package org.diary.college
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -335,17 +336,102 @@ internal fun MarkEditor(name: String, original: JSONObject?, busy: Boolean, clos
 fun MarksOverview(model: DiaryModel, student: String) {
     val marks = model.rows("marks").filter { it.text("student_id") == student }
     val lessons = model.rows("lessons").associateBy { it.id() }
+    val orderedMarks = marks.sortedByDescending { lessons[it.text("lesson_id")]?.text("starts_at") }
+    val studentName = model.row("students", student)?.text("name").orEmpty()
+    val locale = LocalConfiguration.current.locales[0]
+    val language = locale.language
+    val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    val absentLabel = stringResource(R.string.absent)
+    val presentLabel = stringResource(R.string.present)
+    val unmarkedLabel = stringResource(R.string.unmarked)
+    val gradeLabel = stringResource(R.string.grade)
+    val headers = listOf(
+        stringResource(R.string.subject),
+        stringResource(R.string.date),
+        stringResource(R.string.grade),
+        stringResource(R.string.attendance)
+    )
+    val exportRows = orderedMarks.map { mark ->
+        val lesson = lessons[mark.text("lesson_id")]
+        val attendance = when (mark.text("attendance")) {
+            "present" -> presentLabel
+            "absent" -> absentLabel
+            else -> unmarkedLabel
+        }
+        listOf(
+            model.row("subjects", lesson?.let(model::assignment)?.text("subject_id").orEmpty())
+                ?.let { it.text("name_$language").ifBlank { it.text("name_en") } }
+                .orEmpty().ifBlank { gradeLabel },
+            lesson?.let { lessonDay(it)?.format(dateFormat) }.orEmpty(),
+            mark.text("grade").ifBlank { "—" },
+            attendance
+        )
+    }
+    val horizontal = rememberScrollState()
     Feed {
         item {
-            val name = model.row("students", student)?.text("name").orEmpty()
-            SectionTitle(name.ifBlank { stringResource(R.string.journal) })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    SectionTitle(studentName.ifBlank { stringResource(R.string.grades) })
+                }
+                JournalPdfExportButton(
+                    model = model,
+                    fileName = "${studentName}_grades",
+                    title = stringResource(R.string.grades),
+                    subtitle = studentName,
+                    headers = headers,
+                    rows = exportRows,
+                    enabled = orderedMarks.isNotEmpty()
+                )
+            }
         }
         item { Summary(marks) }
         if (marks.isEmpty()) item { Empty() }
-        items(marks.sortedByDescending { lessons[it.text("lesson_id")]?.text("starts_at") }) { mark ->
+        else item {
+            Row(Modifier.fillMaxWidth().horizontalScroll(horizontal),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                GradeTableCell(headers[0], 168.dp, header = true)
+                GradeTableCell(headers[1], 132.dp, header = true)
+                GradeTableCell(headers[2], 82.dp, header = true)
+                GradeTableCell(headers[3], 142.dp, header = true)
+            }
+        }
+        items(orderedMarks, key = { "${it.text("lesson_id")}:${it.text("student_id")}" }) { mark ->
             val lesson = lessons[mark.text("lesson_id")]
-            val title = model.subject(lesson?.let(model::assignment)).ifBlank { stringResource(R.string.grade) }
-            CardRow(title, listOfNotNull(lesson?.let { displayTime(it.text("starts_at")) }, markLabel(mark)).joinToString(" · "))
+            val attendance = when (mark.text("attendance")) {
+                "present" -> presentLabel
+                "absent" -> absentLabel
+                else -> unmarkedLabel
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(horizontal),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                GradeTableCell(
+                    model.subject(lesson?.let(model::assignment)).ifBlank { stringResource(R.string.grade) },
+                    168.dp
+                )
+                GradeTableCell(lesson?.let { lessonDay(it)?.format(dateFormat) }.orEmpty(), 132.dp)
+                GradeTableCell(mark.text("grade").ifBlank { "—" }, 82.dp)
+                GradeTableCell(attendance, 142.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeTableCell(text: String, width: androidx.compose.ui.unit.Dp, header: Boolean = false) {
+    Surface(
+        modifier = Modifier.width(width).heightIn(min = 46.dp),
+        color = if (header) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.small
+    ) {
+        Box(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+            Text(
+                text,
+                style = if (header) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
+                fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
+            )
         }
     }
 }

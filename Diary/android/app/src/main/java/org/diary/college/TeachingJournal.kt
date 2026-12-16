@@ -50,6 +50,18 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
         .associateBy { it.text("lesson_id") to it.text("student_id") }
     val horizontal = rememberScrollState()
     val dayFormat = DateTimeFormatter.ofPattern("dd.MM", locale)
+    val monthTitle = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale))
+    val subjectTitle = active?.let(model::subject).orEmpty()
+    val absentLabel = stringResource(R.string.absent)
+    val exportHeaders = listOf(stringResource(R.string.student)) +
+        lessons.map { lessonDay(it)?.format(dayFormat).orEmpty() }
+    val exportRows = students.map { student ->
+        listOf(student.text("name")) + lessons.map { lesson ->
+            val mark = marks[lesson.id() to student.id()]
+            if (mark?.text("attendance") == "absent") absentLabel
+            else mark?.text("grade")?.ifBlank { "—" } ?: "—"
+        }
+    }
 
     Feed {
         item {
@@ -64,11 +76,25 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
                 IconButton(onClick = { monthKey = month.minusMonths(1).toString() }) {
                     Icon(Icons.Default.ChevronLeft, stringResource(R.string.previous_month))
                 }
-                Text(month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)),
+                Text(monthTitle,
                     Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = { monthKey = month.plusMonths(1).toString() }) {
                     Icon(Icons.Default.ChevronRight, stringResource(R.string.next_month))
                 }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                JournalPdfExportButton(
+                    model = model,
+                    fileName = "${model.group(groupId)}_${subjectTitle}_$monthKey",
+                    title = stringResource(R.string.journal),
+                    subtitle = listOf(model.group(groupId), subjectTitle, monthTitle)
+                        .filter(String::isNotBlank).joinToString(" · "),
+                    headers = exportHeaders,
+                    rows = exportRows,
+                    enabled = lessons.isNotEmpty() && students.isNotEmpty()
+                )
             }
         }
         if (lessons.isEmpty() || students.isEmpty()) {

@@ -113,7 +113,7 @@ private val Home = Tab("home", R.string.today, Icons.Default.Home)
 private val Schedule = Tab("schedule", R.string.schedule, Icons.Default.CalendarMonth)
 private val Journal = Tab("journal", R.string.journal, Icons.Default.MenuBook)
 private val Reports = Tab("reports", R.string.reports, Icons.Default.Assessment)
-private val Chats = Tab("chats", R.string.chats, Icons.AutoMirrored.Filled.Chat)
+private val Chats = Tab("chats", R.string.messages, Icons.AutoMirrored.Filled.Chat)
 
 @Composable
 private fun DiaryApp(model: DiaryModel, onAppearance: (Boolean) -> Unit) {
@@ -172,7 +172,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
         route.startsWith("group/") -> R.string.journal
         route.startsWith("student/") -> R.string.grade
         route.startsWith("lesson/") -> R.string.journal
-        else -> R.string.chats
+        else -> R.string.messages
     }
     val haze = remember { HazeState() }
     val pullState = rememberPullToRefreshState()
@@ -263,7 +263,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                 }
             }
             Column(Modifier.align(Alignment.TopCenter)) {
-                TopAppBar(
+                CenterAlignedTopAppBar(
                     title = { Text(stringResource(title), fontWeight = FontWeight.SemiBold) },
                     modifier = Modifier.matteDiaryHeader(haze),
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -273,7 +273,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                         }
                     },
                     actions = {
-                        if (route != "settings") IconButton(onClick = { nav.navigate("settings") }) {
+                        if (route == "home") IconButton(onClick = { nav.navigate("settings") }) {
                             Icon(Icons.Default.Settings, stringResource(R.string.settings))
                         }
                     }

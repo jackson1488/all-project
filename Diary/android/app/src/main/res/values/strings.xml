@@ -4,7 +4,7 @@
     <string name="schedule">Timetable</string>
     <string name="journal">Gradebook</string>
     <string name="reports">Reports</string>
-    <string name="chats">Chats</string>
+    <string name="messages">Messages</string>
     <string name="settings">Settings</string>
     <string name="password">Password</string>
     <string name="sign_in">Sign in</string>
@@ -79,4 +79,10 @@
     <string name="group_room">Group chat</string>
     <string name="attach_document">Attach document</string>
     <string name="invalid_document">Choose a supported document up to 8 MB.</string>
+    <string name="subject">Subject</string>
+    <string name="date">Date</string>
+    <string name="export_pdf">Save PDF</string>
+    <string name="export_complete">PDF saved</string>
+    <string name="export_failed">Could not save PDF</string>
+    <string name="pdf_page">Page %1$d</string>
 </resources>

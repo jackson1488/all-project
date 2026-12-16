@@ -1,0 +1,434 @@
+package org.diary.college
+
+import android.app.Application
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.security.KeyStore
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+fun obj(vararg entries: Pair<String, Any?>) = JSONObject().apply {
+    entries.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
+}
+fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
+fun JSONObject.text(key: String): String = opt(key)?.takeUnless { it == JSONObject.NULL }?.toString().orEmpty()
+fun JSONObject.id(): String = text("id")
+
+@Entity
+data class DiarySnapshot(@PrimaryKey val userId: String, val body: ByteArray, val savedAt: Long)
+
+@Dao
+interface DiaryCache {
+    @Query("SELECT * FROM DiarySnapshot WHERE userId = :id")
+    suspend fun read(id: String): DiarySnapshot?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun store(snapshot: DiarySnapshot)
+    @Query("DELETE FROM DiarySnapshot WHERE userId = :id")
+    suspend fun clear(id: String)
+}
+
+@Database(entities = [DiarySnapshot::class], version = 1, exportSchema = false)
+abstract class DiaryDatabase : RoomDatabase() {
+    abstract fun cache(): DiaryCache
+}
+
+data class Session(val userId: String, val access: String, val refresh: String, val expiresAt: Long) {
+    companion object {
+        fun from(response: JSONObject): Session = Session(
+            response.getJSONObject("user").getString("id"),
+            response.getString("access_token"),
+            response.getString("refresh_token"),
+            Instant.now().epochSecond + response.getLong("expires_in")
+        )
+    }
+}
+
+private class SessionStore(context: Context) {
+    private val preferences = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private val alias = "diary-session-aes"
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+    }
+
+    fun save(session: Session) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val data = obj("id" to session.userId, "access" to session.access, "refresh" to session.refresh,
+            "expires" to session.expiresAt).toString()
+        val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ciphertext = Base64.encodeToString(cipher.doFinal(data.encodeToByteArray()), Base64.NO_WRAP)
+        preferences.edit().putString("record", "$iv.$ciphertext").apply()
+    }
+
+    fun read(): Session? = runCatching {
+        val parts = preferences.getString("record", null)?.split('.') ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.DEFAULT)))
+        }
+        val data = JSONObject(cipher.doFinal(Base64.decode(parts[1], Base64.DEFAULT)).decodeToString())
+        Session(data.text("id"), data.text("access"), data.text("refresh"), data.getLong("expires"))
+    }.getOrNull()
+
+    fun clear() = preferences.edit().remove("record").apply()
+}
+
+private class NetworkError(val status: Int) : IOException()
+
+private class DiaryApi {
+    private val http = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
+    private val socketHttp = OkHttpClient.Builder().pingInterval(25, TimeUnit.SECONDS).build()
+    private val media = "application/json".toMediaType()
+
+    suspend fun call(
+        path: String, method: String = "GET", token: String? = null,
+        parameters: Map<String, String> = emptyMap(), body: JSONObject? = null, prefer: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_PUBLISHABLE_KEY.isBlank()) {
+            throw NetworkError(503)
+        }
+        val url = (BuildConfig.SUPABASE_URL.trimEnd('/') + path).toHttpUrl().newBuilder()
+        parameters.forEach { (key, value) -> url.addQueryParameter(key, value) }
+        val request = Request.Builder().url(url.build()).header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+        if (token != null) request.header("Authorization", "Bearer $token")
+        if (prefer != null) request.header("Prefer", prefer)
+        val requestBody = if (method == "POST" || method == "PATCH") (body ?: obj()).toString().toRequestBody(media) else null
+        http.newCall(request.method(method, requestBody).build()).execute().use { response ->
+            if (!response.isSuccessful) throw NetworkError(response.code)
+            response.body?.string().orEmpty()
+        }
+    }
+
+    fun subscribe(active: Session, conversation: String, onUpdate: () -> Unit): WebSocket {
+        val topic = "realtime:diary:$conversation"
+        val url = (BuildConfig.SUPABASE_URL.trimEnd('/') + "/realtime/v1/websocket").toHttpUrl()
+            .newBuilder().addQueryParameter("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            .addQueryParameter("vsn", "1.0.0").build()
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val changes = obj("event" to "INSERT", "schema" to "public", "table" to "messages",
+                    "filter" to "conversation_id=eq.$conversation")
+                webSocket.send(obj("topic" to topic, "event" to "phx_join", "ref" to "1",
+                    "payload" to obj("config" to obj("postgres_changes" to JSONArray().put(changes)),
+                        "access_token" to active.access)).toString())
+                onUpdate()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (runCatching { JSONObject(text).text("event") }.getOrNull() == "postgres_changes") onUpdate()
+            }
+        }
+        return socketHttp.newWebSocket(Request.Builder().url(url).build(), listener)
+    }
+}
+
+class DiaryModel(application: Application) : AndroidViewModel(application) {
+    private val api = DiaryApi()
+    private val store = SessionStore(application)
+    private val cache = Room.databaseBuilder(application, DiaryDatabase::class.java, "diary.db").build().cache()
+    private val sessionLock = Mutex()
+    private val refreshLock = Mutex()
+    private var session = store.read()
+    private val preferences = application.getSharedPreferences("diary", Context.MODE_PRIVATE)
+    private var loadJob: Job? = null
+    private var signedInGeneration = 0
+    val notices = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    var profile by mutableStateOf<JSONObject?>(null)
+        private set
+    var tables by mutableStateOf(mapOf<String, List<JSONObject>>())
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var starting by mutableStateOf(session != null)
+        private set
+    var online by mutableStateOf(true)
+        private set
+    var savedAt by mutableStateOf(0L)
+        private set
+    var theme by mutableStateOf(preferences.getString("theme", "system") ?: "system")
+        private set
+    var contacts by mutableStateOf(listOf<JSONObject>())
+        private set
+    var messages by mutableStateOf(listOf<JSONObject>())
+        private set
+    val userId: String get() = session?.userId.orEmpty()
+    val teacher: Boolean get() = profile?.text("role") == "teacher"
+
+    init {
+        if (session != null) refresh()
+    }
+
+    fun setAppearance(value: String) {
+        theme = value
+        preferences.edit().putString("theme", value).apply()
+    }
+
+    fun login(email: String, password: String) {
+        if (busy) return
+        loadJob = viewModelScope.launch {
+            busy = true
+            try {
+                val response = api.call("/auth/v1/token", "POST", parameters = mapOf("grant_type" to "password"),
+                    body = obj("email" to email.trim(), "password" to password))
+                session = Session.from(JSONObject(response)).also(store::save)
+                load()
+            } catch (error: NetworkError) {
+                clearSession()
+                notices.tryEmit(if (error.status in listOf(400, 401)) R.string.login_error
+                else if (error.status == 403) R.string.role_error else R.string.error)
+            } catch (_: IOException) {
+                clearSession()
+                notices.tryEmit(R.string.error)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun logout() {
+        val old = session
+        signedInGeneration++
+        loadJob?.cancel()
+        viewModelScope.launch {
+            clearSession()
+            if (old != null) runCatching { api.call("/auth/v1/logout", "POST", old.access) }
+        }
+    }
+
+    private suspend fun clearSession() {
+        val id = session?.userId
+        session = null
+        store.clear()
+        profile = null
+        savedAt = 0
+        online = true
+        tables = emptyMap()
+        contacts = emptyList()
+        messages = emptyList()
+        if (id != null) cache.clear(id)
+    }
+
+    private suspend fun currentSession(): Session = sessionLock.withLock {
+        val active = session ?: throw NetworkError(401)
+        if (active.expiresAt > Instant.now().epochSecond + 30) return active
+        val response = api.call("/auth/v1/token", "POST", parameters = mapOf("grant_type" to "refresh_token"),
+            body = obj("refresh_token" to active.refresh))
+        Session.from(JSONObject(response)).also {
+            if (session?.userId != active.userId) throw NetworkError(401)
+            session = it
+            store.save(it)
+        }
+    }
+
+    private suspend fun getRows(table: String, params: Map<String, String>): List<JSONObject> =
+        JSONArray(api.call("/rest/v1/$table", token = currentSession().access, parameters = params)).objects()
+
+    private suspend fun allRows(table: String, select: String, order: String = "id"): JSONArray {
+        val records = JSONArray()
+        var offset = 0
+        while (true) {
+            val batch = getRows(table, mapOf("select" to select, "order" to order, "limit" to "500", "offset" to offset.toString()))
+            batch.forEach { records.put(it) }
+            if (batch.size < 500) return records
+            offset += batch.size
+        }
+    }
+
+    private suspend fun load() = refreshLock.withLock {
+        val active = currentSession()
+        val p = getRows("profiles", mapOf("id" to "eq.${active.userId}", "select" to "id,name,role,active")).firstOrNull()
+        if (p?.optBoolean("active") != true || p.text("role") !in listOf("teacher", "student")) throw NetworkError(403)
+        val body = obj("profile" to p)
+        body.put("groups", allRows("groups", "*", "code,id"))
+        body.put("students", allRows("students", "*", "name,id"))
+        body.put("subjects", allRows("subjects", "*", "code,id"))
+        body.put("assignments", allRows("assignments", "*,profiles(name)"))
+        body.put("lessons", allRows("lessons", "*", "starts_at,id"))
+        body.put("marks", allRows("marks", "*", "lesson_id,student_id"))
+        if (session?.userId != active.userId) return@withLock
+        val compressed = ByteArrayOutputStream().also { bytes ->
+            GZIPOutputStream(bytes).use { it.write(body.toString().encodeToByteArray()) }
+        }.toByteArray()
+        val snapshot = DiarySnapshot(active.userId, compressed, System.currentTimeMillis())
+        cache.store(snapshot)
+        applySnapshot(snapshot)
+        online = true
+    }
+
+    private fun applySnapshot(snapshot: DiarySnapshot) {
+        val body = GZIPInputStream(ByteArrayInputStream(snapshot.body)).bufferedReader().use { JSONObject(it.readText()) }
+        profile = body.getJSONObject("profile")
+        tables = listOf("groups", "students", "subjects", "assignments", "lessons", "marks").associateWith {
+            body.getJSONArray(it).objects()
+        }
+        savedAt = snapshot.savedAt
+    }
+
+    fun refresh() {
+        if (busy) return
+        val active = session ?: return
+        loadJob = viewModelScope.launch {
+            busy = true
+            try {
+                if (profile == null) cache.read(active.userId)?.let(::applySnapshot)
+                load()
+            } catch (error: IOException) {
+                if (error is NetworkError && error.status in listOf(400, 401, 403)) clearSession()
+                else online = false
+                if (profile == null) notices.tryEmit(R.string.error)
+            } finally {
+                busy = false
+                starting = false
+            }
+        }
+    }
+
+    fun modify(table: String, method: String, data: JSONObject? = null, id: String? = null, done: () -> Unit = {}) {
+        if (busy || !online) return
+        val generation = signedInGeneration
+        loadJob = viewModelScope.launch {
+            busy = true
+            try {
+                val params = when {
+                    table == "marks" -> mapOf("on_conflict" to "lesson_id,student_id")
+                    id != null -> mapOf("id" to "eq.$id")
+                    else -> emptyMap()
+                }
+                api.call("/rest/v1/$table", method, currentSession().access, params, data,
+                    if (table == "marks") "resolution=merge-duplicates" else null)
+                try {
+                    load()
+                } catch (_: IOException) {
+                    online = false
+                }
+                if (generation == signedInGeneration) done()
+            } catch (_: IOException) {
+                notices.tryEmit(R.string.error)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun loadContacts() = viewModelScope.launch {
+        try {
+            contacts = JSONArray(api.call("/rest/v1/rpc/chat_contacts", "POST", currentSession().access)).objects()
+        } catch (_: IOException) {
+            notices.tryEmit(R.string.error)
+        }
+    }
+
+    fun openChat(contact: String, done: (String) -> Unit) = viewModelScope.launch {
+        try {
+            val result = api.call("/rest/v1/rpc/open_chat", "POST", currentSession().access, body = obj("contact_id" to contact))
+            done(UUID.fromString(result.trim('"')).toString())
+        } catch (_: IOException) {
+            notices.tryEmit(R.string.error)
+        }
+    }
+
+    private val chatVersion = AtomicInteger()
+    private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val messageLock = Mutex()
+
+    private suspend fun fetchMessages(conversation: String, version: Int) = messageLock.withLock {
+        if (version != chatVersion.get()) return@withLock
+        try {
+            val result = getRows("messages", mapOf("conversation_id" to "eq.$conversation",
+                "select" to "*,profiles(name)", "order" to "sent_at.desc,id.desc", "limit" to "100"))
+            if (version == chatVersion.get()) messages = result.asReversed()
+        } catch (_: IOException) {
+            // The next polling interval also recovers messages missed while offline.
+        }
+    }
+
+    fun watchChat(conversation: String): List<Job> {
+        val version = chatVersion.incrementAndGet()
+        messages = emptyList()
+        val polling = viewModelScope.launch {
+            var ws: WebSocket? = null
+            var cycles = 0
+            try {
+                while (true) {
+                    if (ws == null || cycles % 5 == 0) {
+                        ws?.close(1000, null)
+                        val active = try { currentSession() } catch (_: IOException) { null }
+                        ws = active?.let { api.subscribe(it, conversation) { updates.tryEmit(Unit) } }
+                    }
+                    fetchMessages(conversation, version)
+                    ws?.send(obj("topic" to "phoenix", "event" to "heartbeat", "payload" to obj(),
+                        "ref" to (cycles + 2).toString()).toString())
+                    cycles++
+                    delay(10_000)
+                }
+            } finally {
+                ws?.close(1000, null)
+            }
+        }
+        val realtime = viewModelScope.launch { updates.collect { fetchMessages(conversation, version) } }
+        return listOf(polling, realtime)
+    }
+
+    fun sendMessage(conversation: String, id: String, body: String, done: () -> Unit) = viewModelScope.launch {
+        try {
+            api.call("/rest/v1/messages", "POST", currentSession().access,
+                parameters = mapOf("on_conflict" to "id"), prefer = "resolution=ignore-duplicates",
+                body = obj("id" to id, "conversation_id" to conversation, "sender_id" to userId, "body" to body.trim()))
+            done()
+            fetchMessages(conversation, chatVersion.get())
+        } catch (_: IOException) {
+            notices.tryEmit(R.string.error)
+        }
+    }
+}

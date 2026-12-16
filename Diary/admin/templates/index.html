@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Diary · {{ t[page] }}</title>
+  <link href="/static/diary.css" rel="stylesheet">
+  <script src="/static/diary.js" defer></script>
+</head>
+<body>
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
+{% macro field(name, label, value='', type='text', required=true) %}
+  <label>{{ label }}<input name="{{ name }}" type="{{ type }}" value="{{ value if value is not none else '' }}" {% if required %}required{% endif %}></label>
+{% endmacro %}
+{% macro groups_picker(name, selected='') %}
+  <select name="{{ name }}" required><option value="">{{ t.choose }}</option>
+  {% for group in groups %}<option value="{{ group.id }}" {% if selected == group.id %}selected{% endif %}>{{ group.code }}</option>{% endfor %}</select>
+{% endmacro %}
+{% macro actions(allow_delete=true) %}
+  <button>{{ t.save }}</button>
+  {% if allow_delete %}<button class="danger" name="action" value="delete" data-confirm="{{ t.confirm_delete }}" formnovalidate>{{ t.delete }}</button>{% endif %}
+{% endmacro %}
+<header><a class="brand" href="/">Diary<span>.</span></a><div class="header-actions">
+  <nav class="locales" aria-label="Language">
+    {% for code, label in [('ky','КЫ'),('ru','РУ'),('en','EN')] %}<a href="/locale/{{ code }}" {% if locale == code %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  {% if session %}<form method="post" action="/logout">{{ csrf() }}<button class="quiet">{{ t.sign_out }}</button></form>{% endif %}
+</div></header>
+{% if session %}
+<nav class="sections" aria-label="Diary">
+  {% for tab in nav %}<a href="/{{ tab }}" {% if page == tab %}aria-current="page"{% endif %}>{{ t[tab] }}</a>{% endfor %}
+</nav>
+{% endif %}
+<main {% if not session %}class="narrow"{% endif %}>
+  <h1>{{ t[page] }}</h1>
+  {% if error %}
+    <div class="error" role="alert">{{ error }}</div>
+    {% if session %}<a href="/{{ page }}">↻ {{ t[page] }}</a>{% endif %}
+  {% endif %}
+  {% if not session %}
+    <form class="login panel" action="/login" method="post">
+      {{ field('email',t.email,type='email') }}{{ field('password',t.password,type='password') }}<button>{{ t.sign_in }}</button>
+    </form>
+  {% elif not error %}
+    {% if page == 'accounts' %}
+      <form class="panel row" method="post">{{ csrf() }}{{ field('name',t.name) }}{{ field('email',t.email,type='email') }}{{ field('password',t.password,type='password') }}
+        <select name="role" aria-label="{{ t.role }}"><option value="teacher">{{ t.teacher }}</option><option value="student">{{ t.student }}</option></select>
+        <button>{{ t.add }}</button></form>
+      {% for person in records %}
+        <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ person.id }}">
+          {{ field('name',t.name,person.name) }}<span class="tag">{{ t[person.role] }}</span>
+          <label class="check"><input type="checkbox" name="active" {% if person.active %}checked{% endif %}>{{ t.active }}</label>
+          {% if person.role != 'admin' %}{{ actions(false) }}{% endif %}
+        </form>
+      {% endfor %}
+    {% elif page == 'groups' %}
+      <form class="panel row" method="post">{{ csrf() }}{{ field('code',t.groups) }}<button>{{ t.add }}</button></form>
+      {% for group in records %}
+        <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ group.id }}">
+          {{ field('code',t.groups,group.code) }}<a href="/students?item={{ group.id }}">{{ t.students }}</a>{{ actions() }}
+        </form>
+      {% endfor %}
+    {% elif page == 'students' %}
+      <form class="panel row" method="post">{{ csrf() }}{{ groups_picker('group_id',item) }}{{ field('name',t.name) }}<button>{{ t.add }}</button></form>
+      {% for student in records %}
+        <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ student.id }}">
+          {{ field('name',t.name,student.name) }}<span class="muted">{{ student.student_number or '' }}</span>
+          <select name="account_id" aria-label="{{ t.accounts }}"><option value="">{{ t.choose }}</option>
+            {% for account in accounts %}<option value="{{ account.id }}" {% if student.account_id == account.id %}selected{% endif %}>{{ account.name }}</option>{% endfor %}
+          </select>{{ actions() }}
+        </form>
+      {% endfor %}
+    {% elif page == 'subjects' %}
+      <form class="panel row" method="post">{{ csrf() }}{{ field('code',t.subjects) }}
+        {{ field('name_ky','КЫ') }}{{ field('name_ru','РУ') }}{{ field('name_en','EN') }}<button>{{ t.add }}</button></form>
+      {% for subject in records %}
+        <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ subject.id }}">
+          {{ field('code',t.subjects,subject.code) }}{{ field('name_ky','КЫ',subject.name_ky) }}{{ field('name_ru','РУ',subject.name_ru) }}{{ field('name_en','EN',subject.name_en) }}{{ actions() }}
+        </form>
+      {% endfor %}
+    {% elif page == 'assignments' %}
+      <form class="panel row" method="post">{{ csrf() }}{{ groups_picker('group_id') }}
+        <select name="subject_id" required aria-label="{{ t.subjects }}">{% for record in subjects %}<option value="{{ record.id }}">{{ record['name_' ~ locale] }}</option>{% endfor %}</select>
+        <select name="teacher_id" required aria-label="{{ t.teacher }}">{% for record in teachers %}<option value="{{ record.id }}">{{ record.name }}</option>{% endfor %}</select>
+        <button>{{ t.add }}</button>
+      </form>
+      {% for record in records %}
+        <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ record.id }}">
+          <span>{{ record.groups.code }} · {{ record.subjects.code }}</span>
+          <input type="hidden" name="group_id" value="{{ record.group_id }}"><input type="hidden" name="subject_id" value="{{ record.subject_id }}">
+          <select name="teacher_id" required aria-label="{{ t.teacher }}">{% for teacher in teachers %}<option value="{{ teacher.id }}" {% if record.teacher_id == teacher.id %}selected{% endif %}>{{ teacher.name }}</option>{% endfor %}</select>
+          {{ actions() }}
+        </form>
+      {% endfor %}
+    {% elif page in ['lessons','marks'] %}
+      {% macro assignment_picker(selected='') %}
+        <select name="assignment_id" required aria-label="{{ t.assignments }}">{% for a in assignments %}
+          <option value="{{ a.id }}" {% if a.id == selected %}selected{% endif %}>{{ a.groups.code }} · {{ a.subjects.code }} · {{ a.profiles.name }}</option>
+        {% endfor %}</select>
+      {% endmacro %}
+      {% if page == 'lessons' %}
+        <form class="panel row" method="post">{{ csrf() }}{{ assignment_picker() }}{{ field('starts_at',t.starts,type='datetime-local') }}
+          {{ field('ends_at',t.ends,type='datetime-local') }}{{ field('room',t.room,required=false) }}<button>{{ t.add }}</button></form>
+        {% for lesson in lessons %}
+          <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ lesson.id }}">
+            {{ assignment_picker(lesson.assignment_id) }}{{ field('starts_at',t.starts,lesson.local_start,'datetime-local') }}
+            {{ field('ends_at',t.ends,lesson.local_end,'datetime-local') }}{{ field('room',t.room,lesson.room,required=false) }}
+            <a href="/marks?item={{ lesson.id }}">{{ t.marks }}</a>{{ actions() }}
+          </form>
+        {% endfor %}
+      {% else %}
+        <form class="panel row" method="get">
+          <select name="item" required aria-label="{{ t.lessons }}">
+            {% for lesson in lessons %}<option value="{{ lesson.id }}" {% if item == lesson.id %}selected{% endif %}>{{ lesson.local_start|replace('T',' ') }} · {{ lesson.groups.code }} · {{ lesson.assignments.subjects.code }}</option>{% endfor %}
+          </select><button>{{ t.choose }}</button>
+        </form>
+        {% if item %}{% for student in records %}
+          {% set mark=values.get(student.id,{}) %}
+          <form class="entry row" method="post">{{ csrf() }}
+            <input type="hidden" name="lesson_id" value="{{ item }}"><input type="hidden" name="group_id" value="{{ group_id }}"><input type="hidden" name="student_id" value="{{ student.id }}">
+            <strong>{{ student.name }}</strong>
+            <select name="grade" aria-label="{{ t.marks }}"><option value="">—</option>{% for score in [2,3,4,5] %}<option {% if mark.grade == score %}selected{% endif %}>{{ score }}</option>{% endfor %}</select>
+            <select name="attendance" aria-label="{{ t.unmarked }}"><option value="">{{ t.unmarked }}</option><option value="present" {% if mark.attendance == 'present' %}selected{% endif %}>{{ t.present }}</option><option value="absent" {% if mark.attendance == 'absent' %}selected{% endif %}>{{ t.absent }}</option></select>
+            {{ actions(false) }}
+          </form>
+        {% endfor %}{% endif %}
+      {% endif %}
+    {% elif page == 'chats' %}
+      <p class="muted">{{ t.notice }}</p>
+      <div class="inbox">
+        <div>
+          <form method="post" class="panel row">{{ csrf() }}<input name="action" value="open" type="hidden">
+            <select name="contact" required aria-label="{{ t.teacher }}">{% for contact in contacts %}<option value="{{ contact.id }}">{{ contact.name }}</option>{% endfor %}</select><button>{{ t.choose }}</button>
+          </form>
+          {% for conversation in records %}
+            <a class="entry thread" href="/chats?item={{ conversation.id }}" {% if item == conversation.id %}aria-current="page"{% endif %}>{{ conversation.teacher.name }} · {{ conversation.other.name }}</a>
+          {% endfor %}
+        </div>
+        {% if item %}
+          <section class="panel conversation">
+            <a href="/chats?item={{ item }}" aria-label="{{ t.chats }}">↻</a>
+            <div data-message-list>
+            {% for message in messages %}
+              <article class="bubble {% if session.user_id == message.sender_id %}mine{% endif %}"><strong>{{ message.profiles.name }}</strong><p>{{ message.body }}</p><time datetime="{{ message.sent_at }}">{{ message.sent_at[:16]|replace('T',' ') }} UTC</time></article>
+            {% endfor %}
+            </div>
+            {% if can_send %}<form class="row" method="post">{{ csrf() }}<input name="id" value="{{ item }}" type="hidden">
+              <input name="body" aria-label="{{ t.chats }}" required maxlength="4000"><button name="action" value="send">{{ t.send }}</button></form>{% endif %}
+          </section>
+        {% endif %}
+      </div>
+    {% elif page == 'audit' %}
+      {% for event in records %}
+        <article class="entry"><strong>{{ event.profiles.name if event.profiles else '—' }}</strong>
+          <time>{{ event.changed_at[:16]|replace('T',' ') }} UTC</time>
+          <p>{{ event.old_value or '—' }} → {{ event.new_value or '—' }}</p>
+        </article>
+      {% endfor %}
+    {% endif %}
+    {% if page in ['accounts','students','assignments','lessons','marks','chats','audit'] %}
+      <nav class="pagination" aria-label="{{ t.actions }}">
+      {% if offset > 0 %}<a href="?offset={{ [offset-200,0]|max }}{% if item %}&amp;item={{ item }}{% endif %}">←</a>{% endif %}
+      {% if (records|default([])|length >= 200) or (lessons|default([])|length >= 200) %}
+        <a href="?offset={{ offset+200 }}{% if item %}&amp;item={{ item }}{% endif %}">→</a>
+      {% endif %}
+      </nav>
+    {% endif %}
+  {% endif %}
+</main>
+</body>
+</html>

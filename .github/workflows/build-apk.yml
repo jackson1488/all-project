@@ -3,10 +3,10 @@ name: Build Neongram Kotlin Android APK (Cloud CI)
 on:
   push:
     branches: [ "main" ]
-    paths-ignore: [ "anixart/**", ".github/workflows/anixart-*.yml" ]
+    paths-ignore: [ "anixart/**", ".github/workflows/anixart-*.yml", "Diary/**", ".github/workflows/diary-android.yml" ]
   pull_request:
     branches: [ "main" ]
-    paths-ignore: [ "anixart/**", ".github/workflows/anixart-*.yml" ]
+    paths-ignore: [ "anixart/**", ".github/workflows/anixart-*.yml", "Diary/**", ".github/workflows/diary-android.yml" ]
   workflow_dispatch:
 
 concurrency:

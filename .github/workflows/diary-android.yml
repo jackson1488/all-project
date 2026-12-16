@@ -1,0 +1,74 @@
+name: Diary Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Diary/android/**'
+      - '.github/workflows/diary-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Diary/android
+    env:
+      SUPABASE_URL: ${{ vars.DIARY_SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.DIARY_SUPABASE_PUBLISHABLE_KEY }}
+      DIARY_VERSION_CODE: ${{ github.run_number }}
+      DIARY_STORE_PASSWORD: ${{ secrets.DIARY_STORE_PASSWORD }}
+      DIARY_KEY_ALIAS: ${{ secrets.DIARY_KEY_ALIAS }}
+      DIARY_KEY_PASSWORD: ${{ secrets.DIARY_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android platform and build tools
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Validate configuration and restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.DIARY_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_URL SUPABASE_PUBLISHABLE_KEY KEYSTORE_B64 DIARY_STORE_PASSWORD DIARY_KEY_ALIAS DIARY_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Set repository variable or secret ${name}."
+              exit 1
+            fi
+          done
+          DIARY_KEYSTORE="$RUNNER_TEMP/diary-release.jks"
+          echo "DIARY_KEYSTORE=$DIARY_KEYSTORE" >> "$GITHUB_ENV"
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$DIARY_KEYSTORE"
+      - name: Check and build signed universal APK
+        run: ./gradlew --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify signature and ABI coverage
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          entries=$(unzip -Z1 "$apk")
+          if grep -q '^lib/[^/]*/.*\.so$' <<< "$entries"; then
+            for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+              grep -q "^lib/$abi/.*\.so$" <<< "$entries"
+            done
+          fi
+          cp "$apk" Diary-universal.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Diary-universal
+          path: Diary/android/Diary-universal.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove signing file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/diary-release.jks"

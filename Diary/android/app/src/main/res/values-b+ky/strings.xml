@@ -6,7 +6,6 @@
     <string name="reports">Отчёттор</string>
     <string name="chats">Каттар</string>
     <string name="settings">Жөндөөлөр</string>
-    <string name="email">Почта</string>
     <string name="password">Сырсөз</string>
     <string name="sign_in">Кирүү</string>
     <string name="sign_out">Чыгуу</string>
@@ -23,7 +22,6 @@
     <string name="offline">Офлайн · Өзгөртүү жеткиликсиз</string>
     <string name="last_sync">Акыркы жаңыртуу: %1$s</string>
     <string name="error">Сурамды аткаруу мүмкүн болбоду</string>
-    <string name="login_error">Почта менен сырсөздү текшериңиз</string>
     <string name="role_error">Бул аккаунт колдонмодо жеткиликсиз</string>
     <string name="teacher">Окутуучу</string>
     <string name="student">Студент</string>
@@ -57,4 +55,12 @@
     <string name="delete_warning">Журналдагы байланышкан жазуулар өчүрүлөт.</string>
     <string name="invalid_time">Күн менен убакытты текшериңиз. Аяктоо баштоодон кийин болушу керек.</string>
     <string name="marks_summary">Катышты: %1$d · Катышкан жок: %2$d</string>
+    <string name="sign_in_title">Кирүү</string>
+    <string name="choose_role">Ролуңузду тандаңыз</string>
+    <string name="enter_credentials">Логин менен сырсөздү жазыңыз</string>
+    <string name="username">Логин</string>
+    <string name="show_password">Сырсөздү көрсөтүү</string>
+    <string name="hide_password">Сырсөздү жашыруу</string>
+    <string name="role_mismatch">Бул аккаунтка берилген ролду тандаңыз</string>
+    <string name="login_error">Логин менен сырсөздү текшериңиз</string>
 </resources>

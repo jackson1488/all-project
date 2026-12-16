@@ -1,7 +1,7 @@
 import argparse
 from getpass import getpass
 
-from .supabase import ApiError, create_account, request
+from .supabase import ApiError, account_email, create_account, request
 
 TEACHERS = (
     "Айгүл Асанова", "Канат Темиров", "Айнура Бекова", "Азамат Токтогулов",
@@ -31,7 +31,7 @@ def ensure_account(email, password, name, role):
             if len(users) < 200:
                 raise
             page += 1
-    print(f"{role}: {email}")
+    print(f"{role}: {email if role == 'admin' else email.split('@', 1)[0]}")
 
 
 def main():
@@ -49,8 +49,8 @@ def main():
         ensure_account(args.email, password, args.name, "admin")
     else:
         for number, name in enumerate(TEACHERS, 1):
-            ensure_account(f"teacher{number:02}@diary.example", password, name, "teacher")
-        ensure_account("student01@diary.example", password, "Айбек Асанов", "student")
+            ensure_account(account_email(f"teacher{number:02}"), password, name, "teacher")
+        ensure_account(account_email("student01"), password, "Айбек Асанов", "student")
 
 
 if __name__ == "__main__":

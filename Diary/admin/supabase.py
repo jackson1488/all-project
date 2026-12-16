@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -36,6 +37,13 @@ def request(path: str, *, method="GET", token=None, privileged=False, params=Non
             message = None
         raise ApiError(response.status_code, message or "Supabase request failed")
     return response.json() if response.content else None
+
+
+def account_email(login: str) -> str:
+    username = login.strip().lower()
+    if not 2 <= len(username) <= 64 or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*(?:[.][a-z0-9][a-z0-9_-]*)*", username):
+        raise ValueError("Use 2–64 characters with Latin letters, numbers, dots, hyphens or underscores")
+    return f"{username}@diary.example"
 
 
 def create_account(email: str, password: str, name: str, role: str) -> str:

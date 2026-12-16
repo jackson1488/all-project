@@ -42,6 +42,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.security.KeyStore
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -124,7 +125,17 @@ private class SessionStore(context: Context) {
     fun clear() = preferences.edit().remove("record").apply()
 }
 
+enum class SignInRole(val value: String) {
+    Teacher("teacher"), Student("student")
+}
+
+private val loginFormat = Regex("[a-z0-9][a-z0-9_-]*(?:[.][a-z0-9][a-z0-9_-]*)*")
+
+fun normalizedLogin(input: String): String? = input.trim().lowercase(Locale.ROOT)
+    .takeIf { it.length in 2..64 && loginFormat.matches(it) }
+
 private class NetworkError(val status: Int) : IOException()
+private class RoleMismatch : IOException()
 
 private class DiaryApi {
     private val http = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
@@ -214,19 +225,24 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         preferences.edit().putString("theme", value).apply()
     }
 
-    fun login(email: String, password: String) {
+    fun login(login: String, password: String, role: SignInRole) {
         if (busy) return
+        val username = normalizedLogin(login) ?: return
         loadJob = viewModelScope.launch {
             busy = true
             try {
                 val response = api.call("/auth/v1/token", "POST", parameters = mapOf("grant_type" to "password"),
-                    body = obj("email" to email.trim(), "password" to password))
-                session = Session.from(JSONObject(response)).also(store::save)
-                load()
+                    body = obj("email" to "$username@diary.example", "password" to password))
+                session = Session.from(JSONObject(response))
+                load(role)
+                session?.let(store::save)
             } catch (error: NetworkError) {
                 clearSession()
                 notices.tryEmit(if (error.status in listOf(400, 401)) R.string.login_error
                 else if (error.status == 403) R.string.role_error else R.string.error)
+            } catch (_: RoleMismatch) {
+                clearSession()
+                notices.tryEmit(R.string.role_mismatch)
             } catch (_: IOException) {
                 clearSession()
                 notices.tryEmit(R.string.error)
@@ -285,10 +301,11 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun load() = refreshLock.withLock {
+    private suspend fun load(expectedRole: SignInRole? = null) = refreshLock.withLock {
         val active = currentSession()
         val p = getRows("profiles", mapOf("id" to "eq.${active.userId}", "select" to "id,name,role,active")).firstOrNull()
         if (p?.optBoolean("active") != true || p.text("role") !in listOf("teacher", "student")) throw NetworkError(403)
+        if (expectedRole != null && p.text("role") != expectedRole.value) throw RoleMismatch()
         val body = obj("profile" to p)
         body.put("groups", allRows("groups", "*", "code,id"))
         body.put("students", allRows("students", "*", "name,id"))

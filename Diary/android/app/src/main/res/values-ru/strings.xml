@@ -6,7 +6,6 @@
     <string name="reports">Отчёты</string>
     <string name="chats">Чаты</string>
     <string name="settings">Настройки</string>
-    <string name="email">Почта</string>
     <string name="password">Пароль</string>
     <string name="sign_in">Войти</string>
     <string name="sign_out">Выйти</string>
@@ -23,7 +22,6 @@
     <string name="offline">Офлайн · Изменения недоступны</string>
     <string name="last_sync">Последнее обновление: %1$s</string>
     <string name="error">Не удалось выполнить запрос</string>
-    <string name="login_error">Проверьте почту и пароль</string>
     <string name="role_error">Этот аккаунт недоступен в приложении</string>
     <string name="teacher">Преподаватель</string>
     <string name="student">Студент</string>
@@ -57,4 +55,12 @@
     <string name="delete_warning">Связанные записи журнала будут удалены.</string>
     <string name="invalid_time">Проверьте дату и время. Конец должен быть позже начала.</string>
     <string name="marks_summary">Присутствовал: %1$d · НБ: %2$d</string>
+    <string name="sign_in_title">Вход</string>
+    <string name="choose_role">Выберите свою роль</string>
+    <string name="enter_credentials">Введите логин и пароль</string>
+    <string name="username">Логин</string>
+    <string name="show_password">Показать пароль</string>
+    <string name="hide_password">Скрыть пароль</string>
+    <string name="role_mismatch">Выберите роль, назначенную этому аккаунту</string>
+    <string name="login_error">Проверьте логин и пароль</string>
 </resources>

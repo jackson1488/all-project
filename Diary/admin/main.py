@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .supabase import ApiError, create_account, request as api
+from .supabase import ApiError, account_email, create_account, request as api
 
 BASE = Path(__file__).parent
 app = FastAPI(title="Diary", docs_url=None, redoc_url=None, openapi_url=None)
@@ -19,11 +19,11 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
 COLLEGE_ZONE = ZoneInfo("Asia/Bishkek")
 LABELS = {
-    "ru": "Вход|Почта|Пароль|Войти|Выйти|Аккаунты|Группы|Студенты|Предметы|Назначения|Расписание|Журнал|Чаты|История|Сохранить|Добавить|Выбрать|Отправить|Присутствовал|Отсутствовал|Не отмечено|Имя|Роль|Активен|Действия|Студент|Преподаватель|Администратор|Переписку может просматривать администратор.|Кабинет|Начало|Окончание|Удалить|Удалить запись и связанные данные?",
-    "ky": "Кирүү|Почта|Сырсөз|Кирүү|Чыгуу|Аккаунттар|Топтор|Студенттер|Сабактар|Дайындоолор|Жүгүртмө|Журнал|Каттар|Тарых|Сактоо|Кошуу|Тандоо|Жөнөтүү|Катышты|Катышкан жок|Белгиленген жок|Аты|Ролу|Активдүү|Аракеттер|Студент|Окутуучу|Администратор|Каттарды администратор көрө алат.|Кабинет|Башталышы|Аякташы|Өчүрүү|Жазуу жана байланышкан маалыматтар өчүрүлсүнбү?",
-    "en": "Sign in|Email|Password|Sign in|Sign out|Accounts|Groups|Students|Subjects|Assignments|Timetable|Gradebook|Chats|History|Save|Add|Choose|Send|Present|Absent|Unmarked|Name|Role|Active|Actions|Student|Teacher|Administrator|The administrator can read conversations.|Room|Starts|Ends|Delete|Delete this record and related data?",
+    "ru": "Вход|Почта|Пароль|Войти|Выйти|Аккаунты|Группы|Студенты|Предметы|Назначения|Расписание|Журнал|Чаты|История|Сохранить|Добавить|Выбрать|Отправить|Присутствовал|Отсутствовал|Не отмечено|Имя|Роль|Активен|Действия|Студент|Преподаватель|Администратор|Переписку может просматривать администратор.|Кабинет|Начало|Окончание|Удалить|Удалить запись и связанные данные?|Логин",
+    "ky": "Кирүү|Почта|Сырсөз|Кирүү|Чыгуу|Аккаунттар|Топтор|Студенттер|Сабактар|Дайындоолор|Жүгүртмө|Журнал|Каттар|Тарых|Сактоо|Кошуу|Тандоо|Жөнөтүү|Катышты|Катышкан жок|Белгиленген жок|Аты|Ролу|Активдүү|Аракеттер|Студент|Окутуучу|Администратор|Каттарды администратор көрө алат.|Кабинет|Башталышы|Аякташы|Өчүрүү|Жазуу жана байланышкан маалыматтар өчүрүлсүнбү?|Логин",
+    "en": "Sign in|Email|Password|Sign in|Sign out|Accounts|Groups|Students|Subjects|Assignments|Timetable|Gradebook|Chats|History|Save|Add|Choose|Send|Present|Absent|Unmarked|Name|Role|Active|Actions|Student|Teacher|Administrator|The administrator can read conversations.|Room|Starts|Ends|Delete|Delete this record and related data?|Username",
 }
-KEYS = "login email password sign_in sign_out accounts groups students subjects assignments lessons marks chats audit save add choose send present absent unmarked name role active actions student teacher admin notice room starts ends delete confirm_delete".split()
+KEYS = "login email password sign_in sign_out accounts groups students subjects assignments lessons marks chats audit save add choose send present absent unmarked name role active actions student teacher admin notice room starts ends delete confirm_delete username".split()
 NAV = ("accounts", "groups", "students", "subjects", "assignments", "lessons", "marks", "chats", "audit")
 
 
@@ -231,10 +231,10 @@ def change(req, page, form):
                 role = field(form, "role")
                 if role not in ("student", "teacher"):
                     raise ValueError("Invalid account role")
-                password = field(form, "password", 128)
-                if len(password) < 12:
-                    raise ValueError("Use at least 12 characters for the password")
-                create_account(field(form, "email", 254), password, field(form, "name"), role)
+                password = str(form.get("password", ""))
+                if not 12 <= len(password) <= 128:
+                    raise ValueError("Use 12–128 characters for the password")
+                create_account(account_email(field(form, "username", 64)), password, field(form, "name"), role)
         elif page == "chats":
             if action == "open":
                 target = session.call("/rest/v1/rpc/open_chat", method="POST", data={"contact_id": ident(form["contact"])})

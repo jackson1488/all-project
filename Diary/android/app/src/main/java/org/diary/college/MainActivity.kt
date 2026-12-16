@@ -11,7 +11,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,8 +30,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -85,7 +81,7 @@ private fun DiaryApp(model: DiaryModel) {
             Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
                 if (model.starting) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
-                } else Login(model, Modifier.padding(padding))
+                } else SignIn(model, Modifier.padding(padding).consumeWindowInsets(padding))
             }
             return@MaterialTheme
         }
@@ -178,28 +174,6 @@ private fun DiaryApp(model: DiaryModel) {
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Login(model: DiaryModel, modifier: Modifier) {
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            OutlinedTextField(email, { email = it }, label = { Text(stringResource(R.string.email)) },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(password, { password = it }, label = { Text(stringResource(R.string.password)) },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-            Button(onClick = { model.login(email, password) }, enabled = !model.busy && email.isNotBlank() && password.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sign_in)) }
-            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }

@@ -22,6 +22,24 @@ import org.json.*;
 public class Main extends Activity {
     WebView web;
     final SshTerminal terminal=new SshTerminal(this);
+    final LaptopCamera laptopCamera=new LaptopCamera(this);
+    private String rustdeskTicket,rustdeskPeer;
+    private long rustdeskExpiry;
+
+    private Intent rustdeskIntent(String peer){
+        return new Intent(Intent.ACTION_VIEW,Uri.parse("rustdesk://connect/"+peer)).setPackage("com.carriez.flutter_hbb");
+    }
+    synchronized String issueRustdeskTicket(String peer){
+        rustdeskTicket=UUID.randomUUID().toString();
+        rustdeskPeer=peer;rustdeskExpiry=SystemClock.elapsedRealtime()+30000;
+        return rustdeskTicket;
+    }
+    synchronized String useRustdeskTicket(String ticket){
+        if(!ticket.equals(rustdeskTicket)||SystemClock.elapsedRealtime()>rustdeskExpiry)return null;
+        String peer=rustdeskPeer;
+        rustdeskTicket=null;rustdeskPeer=null;
+        return peer;
+    }
     File pages;
     SharedPreferences prefs;
     ExecutorService pool=Executors.newFixedThreadPool(2);
@@ -193,6 +211,7 @@ public class Main extends Activity {
     }
     volatile com.jcraft.jsch.Session ssh;
     void logout(){
+        laptopCamera.stop();
         terminal.close();
         com.jcraft.jsch.Session old=ssh;ssh=null;
         if(old!=null)old.disconnect();
@@ -250,7 +269,7 @@ public class Main extends Activity {
             ?"Отпечаток SSH изменился":"Ждём подключения к Фёдору").put("connection",state);
     }
     protected void onStop(){
-        super.onStop();foreground=false;stopVideo();mobileFiles.clearPreview();
+        super.onStop();foreground=false;laptopCamera.stop();stopVideo();mobileFiles.clearPreview();
         if(scanner!=null)scanner.dismiss();
         if(!picking)lock();
     }
@@ -352,6 +371,10 @@ public class Main extends Activity {
         }finally{if(ch!=null)ch.disconnect();}
     }
     class Bridge {
+        @JavascriptInterface public void laptopCameraStart(int id,boolean recording){
+            if(access.enabled&&id>0)laptopCamera.start(id,recording);
+        }
+        @JavascriptInterface public void laptopCameraStop(){laptopCamera.stop();}
         @JavascriptInterface public String connectionStatus(){return connectionState;}
         @JavascriptInterface public void terminalOpen(int id,int cols,int rows,boolean opencode){
             if(access.enabled)terminal.open(id,cols,rows,opencode);
@@ -413,10 +436,23 @@ public class Main extends Activity {
                 case "export":
                     exportId=q.getString("id");
                     picking=true;runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf").putExtra(Intent.EXTRA_TITLE,"My Fedora.pdf"),2));break;
-                case "viewer":
-                    Intent i=getPackageManager().getLaunchIntentForPackage("com.carriez.flutter_hbb");
-                    if(i==null)return out.put("error","Установи RustDesk для Android");
-                    runOnUiThread(()->startActivity(i));break;
+                case "rustdesk_start":
+                    if(rustdeskIntent("123456").resolveActivity(getPackageManager())==null)
+                        return out.put("error","Установи RustDesk для Android с поддержкой ссылок");
+                    JSONObject started=new JSONObject(remote(q));
+                    if(!started.has("peer"))return started;
+                    String peer=started.getString("peer");
+                    if(!peer.matches("[A-Za-z0-9_-]{3,64}"))return out.put("error","RustDesk вернул неверный ID");
+                    return out.put("ticket",issueRustdeskTicket(peer));
+                case "rustdesk_open":
+                    String target=useRustdeskTicket(q.getString("ticket"));
+                    if(target==null)return out.put("error","Ссылка устарела. Подключись снова.");
+                    runOnUiThread(()->{
+                        if(!access.enabled||!foreground)return;
+                        try{startActivity(rustdeskIntent(target));}
+                        catch(ActivityNotFoundException error){notice("RustDesk не смог открыть ссылку");}
+                    });
+                    break;
                 case "save":
                 case "chat":
                     if(q.has("scan"))q.put("image",Base64.encodeToString(java.nio.file.Files.readAllBytes(page(q.getString("scan")).toPath()),Base64.NO_WRAP));

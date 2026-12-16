@@ -501,6 +501,20 @@ def store(q):
 
 def dispatch(q):
     action = q['action']
+    if action=='rustdesk_start':
+        state=manage({'id':'RustDesk','action':'start'})
+        if not state['active']:
+            raise RuntimeError('RustDesk не запустился в графическом сеансе.')
+        result=command('/usr/bin/rustdesk','--get-id')
+        import re
+        peer=result.stdout.strip()
+        if result.returncode or not re.fullmatch('[A-Za-z0-9_-]{3,64}',peer):
+            raise RuntimeError('RustDesk не вернул ID подключения.')
+        return {'peer':peer}
+    if action=='camera_storage':
+        disk=os.statvfs(HOME)
+        return {'free':round(disk.f_bavail*disk.f_frsize/2**30,1),
+                'used':round(100*(1-disk.f_bavail/max(1,disk.f_blocks)))}
     if action=='icons':
         return desktop_icons(q['ids'])
     if action == 'save':

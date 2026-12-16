@@ -43,8 +43,8 @@ tabs.forEach((key,i)=>{
  if(i===2)b.setAttribute('aria-label','Сканировать документ');
 });
 let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=false,mutating=false;
-const nameMap={home:'My Fedora',terminal:'Терминал',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',fileview:'Просмотр',filemove:'Переместить',settings:'Настройки',threads:'История чатов'};
-function lockUI(){closeTerminal();iconCache.clear();iconChecked.clear();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
+const nameMap={home:'My Fedora',terminal:'Терминал',laptopCamera:'Камера Фёдора',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',fileview:'Просмотр',filemove:'Переместить',settings:'Настройки',threads:'История чатов'};
+function lockUI(){stopLaptopCamera();closeTerminal();iconCache.clear();iconChecked.clear();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
 let sshState='connecting';
 const connectionLabels={
  connecting:'Подключаемся к Фёдору…',online:'Фёдор в сети',offline:'Фёдор недоступен. Повторяем автоматически.',
@@ -92,7 +92,7 @@ function backPage(){
 $('#settings').innerHTML=svg('gear');$('#settings').onclick=()=>go('settings');
 $('#back').textContent='Назад';$('#back').onclick=backPage;
 function reset(key,title){
- closeTerminal();rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
+ stopLaptopCamera();closeTerminal();rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
  [...nav.children].forEach((e,i)=>e.classList.toggle('on',tabs[i]===key||(key==='tasks'&&i===4)||(key==='archive'&&i===3)||(key==='threads'&&i===1)));
  $('header strong').textContent=title||nameMap[key];
@@ -124,7 +124,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.5.0');
+ el('small',main,'My Fedora  ·  0.5.1');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -311,7 +311,15 @@ async function watch(key,current){
   btn(commandRow,'Терминал',()=>showTerminal(false),'primary','terminal');
   btn(commandRow,'OpenCode CLI',()=>showTerminal(true),'','code');
   el('h2',main,'Быстрый запуск');services=el('div',main,'','services');
-  btn(main,'Удалённый экран · RustDesk',()=>request('viewer'),'wide','desktop');
+  const remoteControls=el('div',main,'','row');
+  const connect=btn(remoteControls,'RustDesk',async()=>{
+   connect.disabled=true;connect.textContent='Запускаем…';
+   try{
+    const r=await request('rustdesk_start');
+    if(r.ticket&&current===rev)await request('rustdesk_open',{ticket:r.ticket});
+   }finally{connect.disabled=false;connect.textContent='RustDesk'}
+  },'','desktop');
+  btn(remoteControls,'Камера Фёдора',()=>go('laptopCamera'),'','camera');
   const row=el('div',main,'','row');
   btn(row,'Мои сканы',()=>go('archive'),'','doc');btn(row,'Приложения',()=>go('apps'),'','apps');
  }else{
@@ -343,6 +351,7 @@ async function go(key){
  if(!unlocked)return;
  const current=reset(key);
  if(key==='settings')return settings();
+ if(key==='laptopCamera')return showLaptopCamera(current);
  if(key==='chat')return chat();
  if(key==='archive')return archive(current);
  if(key==='threads'){
@@ -636,4 +645,59 @@ function terminalStatus(id,message){
   const bar=terminalSession.status.parentElement;
   if(!bar.querySelector('.terminal-retry'))btn(bar,'Новый сеанс',()=>showTerminal(false),'terminal-retry');
  }
+}
+
+
+let laptopSequence=0,laptopSession=null;
+function stopLaptopCamera(){
+ if(!laptopSession)return;
+ laptopSession=null;
+ Phone.laptopCameraStop();
+}
+function showLaptopCamera(current){
+ const status=el('p',main,'Камера выключена','camera-status');
+ const image=el('img',main,'','laptop-camera-frame');
+ image.alt='Изображение с камеры Фёдора';image.hidden=true;
+ const controls=el('div',main,'','row');
+ const start=record=>{
+  if(sshState!=='online'){status.textContent=connectionLabels[sshState]||connectionLabels.connecting;return}
+  const id=++laptopSequence;
+  laptopSession={id,image,status,record,started:false};
+  status.textContent=record?'Запуск записи…':'Открываем камеру…';
+  image.hidden=true;
+  Phone.laptopCameraStart(id,record);
+ };
+ btn(controls,'Смотреть',()=>start(false),'','play');
+ btn(controls,'Запись',()=>confirmAction('Записать видео с камеры?','Видео без звука сохранится на Фёдоре.',()=>start(true)),'','camera');
+ btn(controls,'Стоп',()=>{
+  stopLaptopCamera();image.hidden=true;image.removeAttribute('src');
+  status.textContent='Камера выключена';refreshStorage();
+ },'stop','stop');
+ const disk=el('section',main);
+ el('h2',disk,'Диск Фёдора');
+ const progress=el('progress',disk);progress.max=100;progress.hidden=true;
+ const capacity=el('p',disk,'');
+ async function refreshStorage(){
+  const r=await request('camera_storage');
+  if(rev!==current)return;
+  if(r.error){capacity.textContent=connectionLabels[sshState]||r.error;return}
+  progress.hidden=false;progress.value=r.used;capacity.textContent='Свободно '+r.free+' ГБ · занято '+r.used+'%';
+ }
+ btn(disk,'Обновить',refreshStorage,'','refresh');
+ btn(main,'Открыть записи',()=>browse('jackson',['My Fedora','Photos','Recordings']),'wide','files');
+ el('small',main,'Видео сохраняются в My Fedora / Photos / Recordings.');
+ refreshStorage();
+}
+function laptopCameraFrame(id,data){
+ const view=laptopSession;
+ if(view?.id!==id)return;
+ if(!view.started){
+  view.started=true;
+  view.status.textContent=view.record?'Идёт запись · без звука':'Прямой эфир';
+ }
+ view.image.src='data:image/jpeg;base64,'+data;
+ view.image.hidden=false;
+}
+function laptopCameraStatus(id,text){
+ if(laptopSession?.id===id){laptopSession.status.textContent=text;laptopSession.image.hidden=true}
 }

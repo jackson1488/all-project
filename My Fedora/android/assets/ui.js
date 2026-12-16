@@ -77,7 +77,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.3');
+ el('small',main,'My Fedora  ·  0.4.4');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});

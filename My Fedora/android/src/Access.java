@@ -23,7 +23,8 @@ final class Access {
     final LinearLayout setupForm,keypad;
     final View spacer;
     boolean autoPrompted;
-    final TextView hint,heading,dots;
+    final TextView hint,heading;
+    final CodeDots dots;
     final Button next,legacySubmit,back;
     final View[] keys=new View[12];
     final StringBuilder digits=new StringBuilder();
@@ -65,14 +66,16 @@ final class Access {
     Access(Main activity,FrameLayout root){
         a=activity;vault=new Vault(a.library.db);gate=new ScrollView(a);gate.setFillViewport(true);gate.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
             new int[]{0xff140d20,0xff100d19,0xff25133b}));
-        stack=new LinearLayout(a);stack.setOrientation(LinearLayout.VERTICAL);stack.setPadding(d(22),d(33),d(22),d(24));
+        stack=new LinearLayout(a);stack.setOrientation(LinearLayout.VERTICAL);stack.setPadding(d(12),d(33),d(12),d(20));
         gate.addView(stack);root.addView(gate);
         ImageView icon=new ImageView(a);
         icon.setImageDrawable(a.getApplicationInfo().loadIcon(a.getPackageManager()));
         icon.setBackground(bg(0xff382256,22));icon.setClipToOutline(true);
         LinearLayout.LayoutParams image=new LinearLayout.LayoutParams(d(86),d(86));
-        image.gravity=Gravity.CENTER_HORIZONTAL;image.bottomMargin=d(16);stack.addView(icon,image);
-        heading=text("Введите пароль",26,Color.WHITE,0);
+        image.gravity=Gravity.CENTER_HORIZONTAL;image.bottomMargin=d(10);stack.addView(icon,image);
+        TextView brand=text("My Fedora",24,Color.WHITE,0);
+        brand.setGravity(Gravity.CENTER);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        heading=text("Введите пароль",19,0xffdec9f5,12);
         heading.setGravity(Gravity.CENTER);
         hint=text("",14,0xffc4b6dc,8);hint.setGravity(Gravity.CENTER);
         setupForm=add(new LinearLayout(a),0);setupForm.setOrientation(LinearLayout.VERTICAL);
@@ -87,25 +90,23 @@ final class Access {
         });
         spacer=new View(a);
         stack.addView(spacer,new LinearLayout.LayoutParams(1,0,1));
-        dots=text("",24,0xffc9a7ff,8);dots.setGravity(Gravity.CENTER);
-        dots.setMinHeight(d(39));dots.setMaxLines(1);
+        dots=add(new CodeDots(a),8);
         keypad=add(new LinearLayout(a),2);keypad.setOrientation(LinearLayout.VERTICAL);
         keypad.setPadding(0,0,0,d(13));
-        int widthDp=a.getResources().getConfiguration().screenWidthDp;
-        int keyWidth=Math.min(108,Math.max(62,(widthDp-80)/3));
+
         String[] labels={"1","2","3","4","5","6","7","8","9","⌫","0","✓"};
         for(int row=0;row<4;row++){
             LinearLayout line=new LinearLayout(a);line.setGravity(Gravity.CENTER);
-            keypad.addView(line);
+            keypad.addView(line,new LinearLayout.LayoutParams(-1,-2));
             for(int col=0;col<3;col++){
                 int k=row*3+col;
                 Button key=new Button(a);key.setAllCaps(false);key.setText(labels[k]);
-                key.setTextSize(25);key.setTextColor(Color.WHITE);
+                key.setTextSize(30);key.setTextColor(Color.WHITE);
                 android.graphics.drawable.RippleDrawable ripple=new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x559d65ed),matteKey(false),null);
                 key.setBackground(ripple);
-                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(d(keyWidth),d(72));
-                size.setMargins(d(6),d(5),d(6),d(5));line.addView(key,size);
+                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,d(84),1);
+                size.setMargins(d(4),d(4),d(4),d(4));line.addView(key,size);
                 keys[k]=key;key.setOnClickListener(v->press(k));
                 if(k==9)key.setContentDescription("Стереть цифру");
             }
@@ -128,7 +129,7 @@ final class Access {
     }
     void clearDigits(){
         for(int i=0;i<digits.length();i++)digits.setCharAt(i,'\0');
-        digits.setLength(0);dots.setText("");
+        digits.setLength(0);dots.setCount(0);
     }
     void clearPending(){
         if(firstCode!=null)Arrays.fill(firstCode,(char)0);
@@ -171,8 +172,7 @@ final class Access {
             if(digits.length()>0){int end=digits.length()-1;digits.setCharAt(end,(char)0);digits.setLength(end);}
         }else digits.append(key==10?'0':(char)('1'+key));
         hint.setText("");
-        int visible=Math.min(digits.length(),Math.max(8,(stack.getWidth()-d(52))/d(17)));
-        dots.setText(new String(new char[visible]).replace((char)0,'•'));
+        dots.setCount(digits.length());
         if(digits.length()==vault.codeLength()){
             if(stage==0)localLogin(takeDigits());
             else if(stage==4)verifyForBio(takeDigits());

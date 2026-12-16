@@ -79,6 +79,12 @@
     <string name="group_room">Чат группы</string>
     <string name="attach_document">Прикрепить документ</string>
     <string name="invalid_document">Выберите поддерживаемый документ до 8 МБ.</string>
+    <string name="add_attachment">Добавить вложение</string>
+    <string name="take_photo">Сделать фото</string>
+    <string name="choose_photo">Выбрать фото</string>
+    <string name="choose_file">Выбрать файл</string>
+    <string name="message_sent">Отправлено</string>
+    <string name="message_read">Прочитано</string>
     <string name="subject">Предмет</string>
     <string name="date">Дата</string>
     <string name="export_pdf">Скачать PDF</string>

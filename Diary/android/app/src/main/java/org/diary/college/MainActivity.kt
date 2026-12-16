@@ -176,6 +176,14 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
         route.startsWith("lesson/") -> R.string.journal
         else -> R.string.messages
     }
+    val conversationTitle = when {
+        route.startsWith("chat/") -> entry?.arguments?.getString("contact")?.let { contactId ->
+            model.contacts.firstOrNull { it.id() == contactId }?.text("name")
+        }?.takeIf { it.isNotBlank() }
+        route.startsWith("groupchat/") -> entry?.arguments?.getString("id")?.let(model::group)
+            ?.takeIf { it.isNotBlank() }
+        else -> null
+    }
     val haze = remember { HazeState() }
     val pullState = rememberPullToRefreshState()
     val density = LocalDensity.current
@@ -254,8 +262,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                             ContactsScreen(model, { id, contact -> nav.navigate("chat/$id/$contact") }, { nav.navigate("groupchat/$it") })
                         }
                         composable("chat/{id}/{contact}") {
-                            ConversationScreen(model, ChatThread(it.arguments?.getString("id").orEmpty()),
-                                it.arguments?.getString("contact").orEmpty())
+                            ConversationScreen(model, ChatThread(it.arguments?.getString("id").orEmpty()))
                         }
                         composable("groupchat/{id}") {
                             ConversationScreen(model, ChatThread(it.arguments?.getString("id").orEmpty(), group = true))
@@ -266,7 +273,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
             }
             Column(Modifier.align(Alignment.TopCenter)) {
                 CenterAlignedTopAppBar(
-                    title = { Text(stringResource(title), fontWeight = FontWeight.SemiBold) },
+                    title = { Text(conversationTitle ?: stringResource(title), fontWeight = FontWeight.SemiBold) },
                     modifier = Modifier.matteDiaryHeader(haze),
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     navigationIcon = {

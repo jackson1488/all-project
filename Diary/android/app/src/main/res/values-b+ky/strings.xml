@@ -79,6 +79,12 @@
     <string name="group_room">Топтун чаты</string>
     <string name="attach_document">Документ тиркөө</string>
     <string name="invalid_document">8 МБ чейинки колдоого алынган документти тандаңыз.</string>
+    <string name="add_attachment">Тиркеме кошуу</string>
+    <string name="take_photo">Сүрөткө тартуу</string>
+    <string name="choose_photo">Сүрөт тандоо</string>
+    <string name="choose_file">Файл тандоо</string>
+    <string name="message_sent">Жөнөтүлдү</string>
+    <string name="message_read">Окулду</string>
     <string name="subject">Сабак</string>
     <string name="date">Күнү</string>
     <string name="export_pdf">PDF жүктөп алуу</string>

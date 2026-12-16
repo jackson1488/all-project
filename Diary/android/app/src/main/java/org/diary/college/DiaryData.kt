@@ -591,7 +591,15 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         try {
             val result = getRows(thread.table, mapOf(thread.column to "eq.${thread.id}",
                 "select" to "*,profiles(name)", "order" to "sent_at.desc,id.desc", "limit" to "100"))
-            if (version == chatVersion.get()) messages = result.asReversed()
+            if (version != chatVersion.get()) return@withLock
+            messages = result.asReversed()
+            if (result.any { it.text("sender_id") != userId && it.isNull("read_at") }) {
+                api.call("/rest/v1/rpc/mark_chat_read", "POST", currentSession().access,
+                    body = obj("target_id" to thread.id, "group_chat" to thread.group))
+                val updated = getRows(thread.table, mapOf(thread.column to "eq.${thread.id}",
+                    "select" to "*,profiles(name)", "order" to "sent_at.desc,id.desc", "limit" to "100"))
+                if (version == chatVersion.get()) messages = updated.asReversed()
+            }
         } catch (_: IOException) {
             // The next polling interval also recovers messages missed while offline.
         }

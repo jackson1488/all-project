@@ -79,6 +79,12 @@
     <string name="group_room">Group chat</string>
     <string name="attach_document">Attach document</string>
     <string name="invalid_document">Choose a supported document up to 8 MB.</string>
+    <string name="add_attachment">Add attachment</string>
+    <string name="take_photo">Take a photo</string>
+    <string name="choose_photo">Choose a photo</string>
+    <string name="choose_file">Choose a file</string>
+    <string name="message_sent">Sent</string>
+    <string name="message_read">Read</string>
     <string name="subject">Subject</string>
     <string name="date">Date</string>
     <string name="export_pdf">Save PDF</string>

@@ -93,4 +93,15 @@
     <string name="export_failed">Не удалось сохранить PDF</string>
     <string name="pdf_page">Страница %1$d</string>
     <string name="final_grade">Итог</string>
+    <string name="set_new_password">Создайте новый пароль</string>
+    <string name="change_password">Сменить пароль</string>
+    <string name="temporary_password">Временный пароль</string>
+    <string name="current_password">Текущий пароль</string>
+    <string name="new_password">Новый пароль</string>
+    <string name="confirm_password">Повторите новый пароль</string>
+    <string name="password_length">От 12 до 64 символов (до 72 байт).</string>
+    <string name="password_no_match">Пароли не совпадают.</string>
+    <string name="password_different">Выберите другой пароль.</string>
+    <string name="password_changed">Пароль изменён.</string>
+    <string name="password_change_rejected">Проверьте текущий пароль и требования к новому.</string>
 </resources>

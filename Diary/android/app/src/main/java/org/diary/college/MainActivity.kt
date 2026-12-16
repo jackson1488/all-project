@@ -127,6 +127,22 @@ private fun DiaryApp(model: DiaryModel, onAppearance: (Boolean) -> Unit) {
         model.notices.collect { message -> snackbar.showSnackbar(resources.getString(message)) }
     }
     MaterialTheme(colorScheme = if (dark) Dark else Light, typography = bookTypography, shapes = bookShapes) {
+        if (model.mustChangePassword) {
+            Scaffold { padding ->
+                Column(
+                    Modifier.fillMaxSize().padding(padding).imePadding()
+                        .verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    SectionTitle(stringResource(R.string.set_new_password))
+                    PasswordFields(model)
+                    TextButton(onClick = model::logout, enabled = !model.changingPassword) {
+                        Text(stringResource(R.string.sign_out))
+                    }
+                }
+            }
+            return@MaterialTheme
+        }
         AnimatedContent(
             targetState = if (model.profile == null) null else model.userId,
             transitionSpec = { fadeIn(tween(260, delayMillis = 60)) togetherWith fadeOut(tween(150)) },
@@ -333,6 +349,20 @@ private fun Modifier.edgeSwipeBack(enabled: Boolean, onBack: () -> Unit): Modifi
 
 @Composable
 private fun SettingsScreen(model: DiaryModel) {
+    var passwordOpen by remember { mutableStateOf(false) }
+    if (passwordOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!model.changingPassword) passwordOpen = false },
+            title = { Text(stringResource(R.string.change_password)) },
+            text = { PasswordFields(model) { passwordOpen = false } },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { passwordOpen = false }, enabled = !model.changingPassword) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(start = 20.dp, end = 20.dp, bottom = 20.dp, top = LocalDiaryTopInset.current + 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -352,6 +382,10 @@ private fun SettingsScreen(model: DiaryModel) {
                 }, label = { Text(name) })
             }
         }
+        OutlinedButton(onClick = {
+            model.dismissPasswordError()
+            passwordOpen = true
+        }, enabled = model.online && !model.busy) { Text(stringResource(R.string.change_password)) }
         OutlinedButton(onClick = model::logout) { Text(stringResource(R.string.sign_out)) }
     }
 }

@@ -225,6 +225,22 @@ def change(req, page, form):
     try:
         item = ident(form["id"]) if form.get("id") else None
         if page == "accounts":
+            if item and action == "reset_password":
+                people = rows(session, "profiles", id=f"eq.{item}", select="id,name,role,active,must_change_password")
+                if not people or people[0]["role"] not in ("student", "teacher") or not people[0]["active"]:
+                    raise ValueError("Select an active student or teacher")
+                password = str(form.get("temporary_password", "")) or secrets.token_urlsafe(18)
+                if not 12 <= len(password) <= 64 or len(password.encode()) > 72:
+                    raise ValueError("Use 12–64 characters and at most 72 bytes for the temporary password")
+                account = api(f"/auth/v1/admin/users/{item}", method="PUT", privileged=True, data={
+                    "password": password,
+                    "app_metadata": {"diary_password_reset": secrets.token_hex(16)},
+                })
+                response = render(req, "accounts", session=session, records=[],
+                                  temporary_password=password, reset_name=people[0]["name"],
+                                  reset_login=account["email"].removesuffix("@diary.example"), offset=0)
+                response.headers["Cache-Control"] = "no-store"
+                return response
             if item:
                 if item == session.user_id:
                     raise ValueError("Manage the initial administrator through the Supabase dashboard")

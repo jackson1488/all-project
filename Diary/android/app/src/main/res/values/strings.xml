@@ -93,4 +93,15 @@
     <string name="export_failed">Could not save PDF</string>
     <string name="pdf_page">Page %1$d</string>
     <string name="final_grade">Final</string>
+    <string name="set_new_password">Set a new password</string>
+    <string name="change_password">Change password</string>
+    <string name="temporary_password">Temporary password</string>
+    <string name="current_password">Current password</string>
+    <string name="new_password">New password</string>
+    <string name="confirm_password">Confirm new password</string>
+    <string name="password_length">Use 12–64 characters (up to 72 bytes).</string>
+    <string name="password_no_match">Passwords do not match.</string>
+    <string name="password_different">Choose a different password.</string>
+    <string name="password_changed">Password changed.</string>
+    <string name="password_change_rejected">Check your current password and choose a valid new password.</string>
 </resources>

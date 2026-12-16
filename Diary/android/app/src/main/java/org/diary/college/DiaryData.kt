@@ -197,7 +197,7 @@ private class DiaryApi {
         val request = Request.Builder().url(url.build()).header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
         if (token != null) request.header("Authorization", "Bearer $token")
         if (prefer != null) request.header("Prefer", prefer)
-        val requestBody = if (method == "POST" || method == "PATCH") (body ?: obj()).toString().toRequestBody(media) else null
+        val requestBody = if (method in setOf("POST", "PATCH", "PUT")) (body ?: obj()).toString().toRequestBody(media) else null
         http.newCall(request.method(method, requestBody).build()).execute().use { response ->
             if (!response.isSuccessful) throw NetworkError(response.code)
             response.body?.string().orEmpty()
@@ -326,6 +326,12 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         private set
     var signInError by mutableStateOf<Int?>(null)
         private set
+    var mustChangePassword by mutableStateOf(false)
+        private set
+    var passwordError by mutableStateOf<Int?>(null)
+        private set
+    var changingPassword by mutableStateOf(false)
+        private set
     var starting by mutableStateOf(session != null)
         private set
     var online by mutableStateOf(true)
@@ -403,6 +409,61 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissPasswordError() {
+        passwordError = null
+    }
+
+    fun changePassword(previous: String, next: String, done: () -> Unit = {}) {
+        if (busy || changingPassword || previous == next || next.length !in 12..64 ||
+            next.encodeToByteArray().size > 72) return
+        passwordError = null
+        loadJob = viewModelScope.launch {
+            changingPassword = true
+            try {
+                val active = currentSession()
+                val user = JSONObject(api.call("/auth/v1/user", token = active.access))
+                val email = user.getString("email")
+                val demo = SignInRole.entries.find { "${it.demoLogin}@diary.example" == email }
+                val currentPassword = when {
+                    BuildConfig.ENABLE_DEMO_ALIAS && !mustChangePassword && demo != null &&
+                        previous in setOf("demo", demo.value) -> demo.demoPassword
+                    BuildConfig.ENABLE_DEMO_ALIAS && demo == SignInRole.Student && !mustChangePassword &&
+                        normalizedLogin(previous, SignInRole.Student) == demo.demoLogin -> demo.demoPassword
+                    else -> previous
+                }
+                if (currentPassword == next) {
+                    passwordError = R.string.password_different
+                    return@launch
+                }
+                val params = mapOf("grant_type" to "password")
+                val verified = Session.from(JSONObject(api.call("/auth/v1/token", "POST",
+                    parameters = params, body = obj("email" to email, "password" to currentPassword))))
+                if (session?.userId != verified.userId) throw NetworkError(401)
+                api.call("/auth/v1/user", "PUT", verified.access, body = obj("password" to next))
+                val nextSession = try {
+                    Session.from(JSONObject(api.call("/auth/v1/token", "POST",
+                        parameters = params, body = obj("email" to email, "password" to next))))
+                } catch (_: IOException) {
+                    clearSession()
+                    notices.tryEmit(R.string.password_changed)
+                    return@launch
+                }
+                session = nextSession
+                store.save(nextSession)
+                load()
+                notices.tryEmit(R.string.password_changed)
+                done()
+            } catch (error: NetworkError) {
+                passwordError = if (error.status in listOf(400, 401, 422)) R.string.password_change_rejected
+                    else R.string.error
+            } catch (_: IOException) {
+                passwordError = R.string.sign_in_network
+            } finally {
+                changingPassword = false
+            }
+        }
+    }
+
     fun logout() {
         val old = session
         signedInGeneration++
@@ -418,6 +479,8 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         session = null
         store.clear()
         profile = null
+        mustChangePassword = false
+        passwordError = null
         savedAt = 0
         online = true
         tables = emptyMap()
@@ -454,9 +517,16 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun load(expectedRole: SignInRole? = null) = refreshLock.withLock {
         val active = currentSession()
-        val p = getRows("profiles", mapOf("id" to "eq.${active.userId}", "select" to "id,name,role,active")).firstOrNull()
+        val p = getRows("profiles", mapOf("id" to "eq.${active.userId}", "select" to "id,name,role,active,must_change_password")).firstOrNull()
         if (p?.optBoolean("active") != true || p.text("role") !in listOf("teacher", "student")) throw NetworkError(403)
         if (expectedRole != null && p.text("role") != expectedRole.value) throw RoleMismatch()
+        if (p.optBoolean("must_change_password")) {
+            mustChangePassword = true
+            profile = null
+            tables = emptyMap()
+            cache.clear(active.userId)
+            return@withLock
+        }
         val body = obj("profile" to p)
         coroutineScope {
             val data = listOf(
@@ -478,6 +548,7 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         val snapshot = DiarySnapshot(active.userId, compressed, System.currentTimeMillis())
         cache.store(snapshot)
         applySnapshot(snapshot)
+        mustChangePassword = false
         online = true
     }
 
@@ -510,7 +581,7 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refresh(showIndicator: Boolean = false) {
-        if (busy) return
+        if (busy || changingPassword) return
         val active = session ?: return
         loadJob = viewModelScope.launch {
             busy = true

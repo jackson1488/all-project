@@ -93,4 +93,15 @@
     <string name="export_failed">PDF сактоо мүмкүн болбоду</string>
     <string name="pdf_page">Бет %1$d</string>
     <string name="final_grade">Жыйынтык</string>
+    <string name="set_new_password">Жаңы сырсөз түзүңүз</string>
+    <string name="change_password">Сырсөздү өзгөртүү</string>
+    <string name="temporary_password">Убактылуу сырсөз</string>
+    <string name="current_password">Учурдагы сырсөз</string>
+    <string name="new_password">Жаңы сырсөз</string>
+    <string name="confirm_password">Жаңы сырсөздү кайталаңыз</string>
+    <string name="password_length">12–64 белги (72 байтка чейин).</string>
+    <string name="password_no_match">Сырсөздөр дал келбейт.</string>
+    <string name="password_different">Башка сырсөз тандаңыз.</string>
+    <string name="password_changed">Сырсөз өзгөртүлдү.</string>
+    <string name="password_change_rejected">Учурдагы сырсөздү жана жаңы сырсөздүн талаптарын текшериңиз.</string>
 </resources>

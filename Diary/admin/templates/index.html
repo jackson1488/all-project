@@ -44,6 +44,14 @@
     </form>
   {% elif not error %}
     {% if page == 'accounts' %}
+      {% if temporary_password %}
+        <section class="panel">
+          <strong>{{ reset_name }} · {{ reset_login }}</strong>
+          <p>{{ {'ru':'Временный пароль. Передайте его владельцу аккаунта.', 'ky':'Убактылуу сырсөздү аккаунттун ээсине бериңиз.', 'en':'Give this temporary password to the account owner.'}[locale] }}</p>
+          <code>{{ temporary_password }}</code>
+          <p><a href="/accounts">{{ t.accounts }}</a></p>
+        </section>
+      {% else %}
       <form class="panel row" method="post">{{ csrf() }}{{ field('name',t.name) }}{{ field('username',t.username) }}{{ field('password',t.password,type='password') }}
         <select name="role" aria-label="{{ t.role }}"><option value="teacher">{{ t.teacher }}</option><option value="student">{{ t.student }}</option></select>
         <button>{{ t.add }}</button></form>
@@ -51,9 +59,16 @@
         <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ person.id }}">
           {{ field('name',t.name,person.name) }}<span class="tag">{{ t[person.role] }}</span>
           <label class="check"><input type="checkbox" name="active" {% if person.active %}checked{% endif %}>{{ t.active }}</label>
-          {% if person.role != 'admin' %}{{ actions(false) }}{% endif %}
+          {% if person.role != 'admin' %}
+            {{ actions(false) }}
+            {% if person.active %}
+              {{ field('temporary_password', {'ru':'Временный пароль', 'ky':'Убактылуу сырсөз', 'en':'Temporary password'}[locale], type='password', required=false) }}
+              <button name="action" value="reset_password" formnovalidate>{{ {'ru':'Сбросить пароль', 'ky':'Сырсөздү жаңыртуу', 'en':'Reset password'}[locale] }}</button>
+            {% endif %}
+          {% endif %}
         </form>
       {% endfor %}
+      {% endif %}
     {% elif page == 'groups' %}
       <form class="panel row" method="post">{{ csrf() }}{{ field('code',t.group_code) }}{{ field('title',t.name,required=false) }}<button>{{ t.add }}</button></form>
       {% for group in records %}

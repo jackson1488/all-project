@@ -350,13 +350,18 @@ async function journalView() {
     <tbody>${tableRows}</tbody></table></div>`;
 }
 
-function editCell(key) {
+async function editCell(key) {
   const { s, l, value } = cellRecords.get(key);
+  const audit = await db("mark_audit", { query: { lesson_id: `eq.${l.id}`, student_id: `eq.${s.id}`,
+    select: "changed_at,new_value,profiles(name)", order: "changed_at.desc,id.desc", limit: 20 } });
+  const history = audit.length ? `<details><summary>История изменений</summary><ul>${audit.map((item) => `<li>
+    ${e(collegeDate.format(new Date(item.changed_at)))} · ${e(item.profiles?.name || "Аккаунт удалён")} ·
+    ${e(item.new_value ? [item.new_value.grade, { absent: "НБ", present: "Присутствует" }[item.new_value.attendance]].filter(Boolean).join(" · ") : "Запись очищена")}</li>`).join("")}</ul></details>` : "";
   dialog(s.name, `<p>${e(collegeDate.format(new Date(l.starts_at)))} · ${e(collegeTime.format(new Date(l.starts_at)))}</p>
     <fieldset><legend>Оценка</legend><div class="segments">${["", 2, 3, 4, 5].map((g) => `<label><input type="radio" name="grade" value="${g}"
     ${g === (value?.grade ?? "") ? "checked" : ""}><span>${g || "—"}</span></label>`).join("")}</div></fieldset>
     <fieldset><legend>Посещаемость</legend><div class="segments">${[["", "—"], ["present", "Присутствует"], ["absent", "НБ"]].map(([v, name]) =>
-      `<label><input type="radio" name="attendance" value="${v}" ${v === (value?.attendance ?? "") ? "checked" : ""}><span>${name}</span></label>`).join("")}</div></fieldset>`,
+      `<label><input type="radio" name="attendance" value="${v}" ${v === (value?.attendance ?? "") ? "checked" : ""}><span>${name}</span></label>`).join("")}</div></fieldset>${history}`,
     async (body) => {
       if (!body.grade && !body.attendance) {
         if (value) await db("marks", { method: "DELETE", query: { lesson_id: `eq.${l.id}`, student_id: `eq.${s.id}` } });
@@ -377,7 +382,11 @@ async function timetableView() {
   const slots = idx.size ? await rows("diary_week_slots", {
     assignment_id: `in.(${[...idx.keys()].join(",")})`, order: "weekday,start_time,id",
   }) : [];
-  return `<div class="toolbar">${groupFilter()}${state.group ? button("Добавить занятие", "data-new-slot") : ""}</div>
+  const published = state.group ? await db("lessons", { query: {
+    group_id: `eq.${state.group}`, starts_at: `gte.${isoDate.format(new Date())}T00:00:00+06:00`,
+    order: "starts_at,id", limit: 30, select: "id,starts_at,ends_at,room,assignments(subjects(name_ru))",
+  } }) : [];
+  return `<div class="toolbar">${groupFilter()}${state.group ? button("Добавить в шаблон", "data-new-slot") : ""}</div>
   ${state.group ? `<div class="week">${weekdays.map((day, i) => `<section class="panel"><h3>${day}</h3>${slots.filter((s) => s.weekday === i + 1)
     .map((s) => row(idx.get(s.assignment_id)?.subjects.name_ru, `${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)} · ${s.room || "—"}`, `data-slot="${s.id}"`))
     .join("") || empty("Свободно")}</section>`).join("")}</div>` : ""}
@@ -386,7 +395,10 @@ async function timetableView() {
     ${input("Конец периода", "last_day", isoDate.format(new Date()), 'type="date" required')}
     <label>Группы<select name="publish_group" required multiple size="3">${option("all", "Все группы", state.group || "all")}
       ${groupOptions(state.group)}</select></label>
-    ${button("Предпросмотр", "", "submit")}</div></form>`;
+    ${button("Предпросмотр", "", "submit")}</div></form>
+    ${state.group ? `<section class="panel"><h2>Ближайшие опубликованные занятия</h2>${published.map((l) => row(
+      l.assignments?.subjects?.name_ru, `${collegeDate.format(new Date(l.starts_at))} · ${collegeTime.format(new Date(l.starts_at))} · ${l.room || "—"}`,
+      `data-lesson="${l.id}"`)).join("") || empty("Предстоящих занятий нет")}</section>` : ""}`;
 }
 
 async function editSlot(id) {
@@ -405,6 +417,21 @@ async function editSlot(id) {
     async (body) => {
       await db("diary_week_slots", { method: slot ? "PATCH" : "POST", query: { id: slot ? `eq.${slot.id}` : undefined },
         body: { ...body, weekday: Number(body.weekday), room: body.room.trim() } });
+      editor.close();
+      await navigate();
+    });
+}
+
+async function editLesson(id) {
+  const [lesson] = await db("lessons", { query: { id: `eq.${id}`, select: "*,assignments(subjects(name_ru))" } });
+  const local = (time) => `${isoDate.format(new Date(time))}T${collegeTime.format(new Date(time))}`;
+  dialog(lesson.assignments.subjects.name_ru,
+    input("Начало", "start", local(lesson.starts_at), 'type="datetime-local" required') +
+    input("Конец", "end", local(lesson.ends_at), 'type="datetime-local" required') +
+    input("Кабинет", "room", lesson.room, "maxlength=100"),
+    async (body) => {
+      await db("rpc/diary_reschedule_lesson", { method: "POST", body: { lesson: id, new_start: `${body.start}+06:00`,
+        new_end: `${body.end}+06:00`, new_room: body.room.trim() } });
       editor.close();
       await navigate();
     });
@@ -530,6 +557,7 @@ async function onAction(button) {
   if ("newAssignment" in action || action.assignment) return assignmentDialog(action.assignment);
   if (action.student) return editStudent(action.student);
   if (action.cell) return editCell(action.cell);
+  if (action.lesson) return editLesson(action.lesson);
   if ("newSlot" in action || action.slot) return editSlot(action.slot);
   if (action.removeSlot) {
     await db("diary_week_slots", { method: "DELETE", query: { id: `eq.${action.removeSlot}` } });

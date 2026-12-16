@@ -63,4 +63,6 @@
     <string name="hide_password">Сырсөздү жашыруу</string>
     <string name="role_mismatch">Бул аккаунтка берилген ролду тандаңыз</string>
     <string name="login_error">Логин менен сырсөздү текшериңиз</string>
+    <string name="sign_in_network">Интернет байланышын текшерип, кайра аракет кылыңыз.</string>
+    <string name="sign_in_rate_limit">Аракеттер өтө көп болду. Бир аз күтүп, кайра аракет кылыңыз.</string>
 </resources>

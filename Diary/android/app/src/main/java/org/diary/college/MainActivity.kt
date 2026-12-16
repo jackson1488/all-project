@@ -1,16 +1,19 @@
 package org.diary.college
 
 import android.os.Bundle
+import androidx.core.view.WindowCompat
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.LocaleListCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,8 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,22 +47,55 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { DiaryApp(viewModel()) }
+        setContent {
+            val model: DiaryModel = viewModel()
+            DiaryLanguage(model) {
+                DiaryApp(model) { dark ->
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = !dark
+                    controller.isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
     }
 }
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF174FC5), onPrimary = Color.White,
-    primaryContainer = Color(0xFFDEE8FF), onPrimaryContainer = Color(0xFF0D2855),
-    background = Color(0xFFF4F6FB), surface = Color(0xFFFAFAFF),
-    surfaceContainer = Color(0xFFEBEFF8), secondaryContainer = Color(0xFFDFE9FA),
-    onBackground = Color(0xFF172337), onSurface = Color(0xFF172337)
+    primary = Color(0xFF365241), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDFEBE1), onPrimaryContainer = Color(0xFF193529),
+    secondary = Color(0xFF72563D), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF1E7D9), onSecondaryContainer = Color(0xFF493320),
+    background = Color(0xFFFAF8F3), onBackground = Color(0xFF252620),
+    surface = Color(0xFFFFFDF9), onSurface = Color(0xFF252620),
+    surfaceContainer = Color(0xFFF1EEE7), surfaceVariant = Color(0xFFEAE6DC),
+    onSurfaceVariant = Color(0xFF59594F), outline = Color(0xFF777568),
+    outlineVariant = Color(0xFFD7D2C4)
 )
 private val Dark = darkColorScheme(
-    primary = Color(0xFFADC6FF), onPrimary = Color(0xFF102F65),
-    primaryContainer = Color(0xFF25477E), onPrimaryContainer = Color(0xFFE3EBFF),
-    background = Color(0xFF101827), surface = Color(0xFF172234),
-    surfaceContainer = Color(0xFF202E44), secondaryContainer = Color(0xFF2A3D5C)
+    primary = Color(0xFFAFCEB9), onPrimary = Color(0xFF163626),
+    primaryContainer = Color(0xFF2D4435), onPrimaryContainer = Color(0xFFDBEADF),
+    secondary = Color(0xFFE5C4A2), onSecondary = Color(0xFF412B18),
+    secondaryContainer = Color(0xFF40352B), onSecondaryContainer = Color(0xFFF3DFC9),
+    background = Color(0xFF1B1C18), onBackground = Color(0xFFF1EDE3),
+    surface = Color(0xFF242521), onSurface = Color(0xFFF1EDE3),
+    surfaceContainer = Color(0xFF2D2E28), surfaceVariant = Color(0xFF35362E),
+    onSurfaceVariant = Color(0xFFCBC6B9), outline = Color(0xFF9A9487),
+    outlineVariant = Color(0xFF49473E)
+)
+
+private val baseTypography = Typography()
+private val bookTypography = baseTypography.copy(
+    displayMedium = baseTypography.displayMedium.copy(fontFamily = FontFamily.Serif),
+    headlineMedium = baseTypography.headlineMedium.copy(fontFamily = FontFamily.Serif),
+    headlineSmall = baseTypography.headlineSmall.copy(fontFamily = FontFamily.Serif),
+    titleLarge = baseTypography.titleLarge.copy(fontFamily = FontFamily.Serif)
+)
+private val bookShapes = Shapes(
+    extraSmall = RoundedCornerShape(9.dp),
+    small = RoundedCornerShape(13.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 private data class Tab(val route: String, val label: Int, val icon: ImageVector)
@@ -67,112 +105,125 @@ private val Journal = Tab("journal", R.string.journal, Icons.Default.MenuBook)
 private val Reports = Tab("reports", R.string.reports, Icons.Default.Assessment)
 private val Chats = Tab("chats", R.string.chats, Icons.AutoMirrored.Filled.Chat)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiaryApp(model: DiaryModel) {
-    val colors = if (model.theme == "dark" || model.theme == "system" && isSystemInDarkTheme()) Dark else Light
-    val context = LocalContext.current
+private fun DiaryApp(model: DiaryModel, onAppearance: (Boolean) -> Unit) {
+    val dark = model.theme == "dark" || model.theme == "system" && isSystemInDarkTheme()
+    SideEffect { onAppearance(dark) }
+    val resources by rememberUpdatedState(LocalResources.current)
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(model, context) {
-        model.notices.collect { message -> snackbar.showSnackbar(context.getString(message)) }
+    LaunchedEffect(model) {
+        model.notices.collect { message -> snackbar.showSnackbar(resources.getString(message)) }
     }
-    MaterialTheme(colorScheme = colors) {
-        if (model.profile == null) {
-            Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-                if (model.starting) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                } else SignIn(model, Modifier.padding(padding).consumeWindowInsets(padding))
-            }
-            return@MaterialTheme
-        }
-
-        key(model.userId) {
-            val nav = rememberNavController()
-            val entry by nav.currentBackStackEntryAsState()
-            val route = entry?.destination?.route ?: "home"
-            val tabs = if (model.teacher) listOf(Home, Schedule, Journal, Reports, Chats)
-                else listOf(Home, Schedule, Journal, Chats)
-            val title = tabs.find { it.route == route }?.label ?: when {
-                route == "settings" -> R.string.settings
-                route.startsWith("group/") -> R.string.students
-                route.startsWith("student/") -> R.string.grade
-                route.startsWith("lesson/") -> R.string.journal
-                else -> R.string.chats
-            }
-            Scaffold(
-                topBar = {
-                    TopAppBar(title = { Text(stringResource(title), fontWeight = FontWeight.SemiBold) },
-                        navigationIcon = {
-                            if (route != "home") IconButton(onClick = { nav.popBackStack() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
-                            }
-                        },
-                        actions = {
-                            IconButton(onClick = model::refresh, enabled = !model.busy) {
-                                Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
-                            }
-                            if (route != "settings") IconButton(onClick = { nav.navigate("settings") }) {
-                                Icon(Icons.Default.Settings, stringResource(R.string.settings))
-                            }
+    MaterialTheme(colorScheme = if (dark) Dark else Light, typography = bookTypography, shapes = bookShapes) {
+        AnimatedContent(
+            targetState = if (model.profile == null) null else model.userId,
+            transitionSpec = { fadeIn(tween(260, delayMillis = 60)) togetherWith fadeOut(tween(150)) },
+            label = "diary-session"
+        ) { userId ->
+            if (userId == null) {
+                Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+                    if (model.starting) {
+                        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
                         }
-                    )
-                },
-                bottomBar = {
-                    if (tabs.any { it.route == route }) NavigationBar {
-                        tabs.forEach { tab ->
-                            NavigationBarItem(selected = route == tab.route, onClick = {
-                                if (route != tab.route) nav.navigate(tab.route) {
-                                    popUpTo("home") { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }, icon = { Icon(tab.icon, null) }, label = { Text(stringResource(tab.label)) },
-                                alwaysShowLabel = false)
-                        }
-                    }
-                },
-                snackbarHost = { SnackbarHost(snackbar) }
-            ) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding)) {
-                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (!model.online) {
-                        Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                Text(stringResource(R.string.offline))
-                                if (model.savedAt != 0L) Text(stringResource(R.string.last_sync,
-                                    displayTime(Instant.ofEpochMilli(model.savedAt).toString())),
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    NavHost(nav, "home", Modifier.weight(1f), enterTransition = { fadeIn() },
-                        exitTransition = { fadeOut() }, popEnterTransition = { fadeIn() }, popExitTransition = { fadeOut() }) {
-                        composable("home") { Dashboard(model) { nav.navigate("lesson/$it") } }
-                        composable("schedule") { ScheduleScreen(model) { nav.navigate("lesson/$it") } }
-                        composable("journal") {
-                            if (model.teacher) GroupsScreen(model) { nav.navigate("group/$it") }
-                            else MarksOverview(model, model.tables["students"]?.firstOrNull()?.id().orEmpty())
-                        }
-                        composable("group/{id}") { screen ->
-                            StudentsScreen(model, screen.arguments?.getString("id").orEmpty()) { nav.navigate("student/$it") }
-                        }
-                        composable("student/{id}") {
-                            MarksOverview(model, it.arguments?.getString("id").orEmpty())
-                        }
-                        composable("lesson/{id}") {
-                            LessonRegister(model, it.arguments?.getString("id").orEmpty())
-                        }
-                        composable("reports") { ReportsScreen(model) }
-                        composable("chats") {
-                            ContactsScreen(model) { id, contact -> nav.navigate("chat/$id/$contact") }
-                        }
-                        composable("chat/{id}/{contact}") {
-                            ConversationScreen(model, it.arguments?.getString("id").orEmpty(),
-                                it.arguments?.getString("contact").orEmpty())
-                        }
-                        composable("settings") { SettingsScreen(model) }
+                    } else {
+                        SignIn(model, Modifier.padding(padding).consumeWindowInsets(padding))
                     }
                 }
+            } else {
+                key(userId) { DiaryShell(model, snackbar) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route ?: "home"
+    val tabs = if (model.teacher) listOf(Home, Schedule, Journal, Reports, Chats)
+        else listOf(Home, Schedule, Journal, Chats)
+    val title = tabs.find { it.route == route }?.label ?: when {
+        route == "settings" -> R.string.settings
+        route.startsWith("group/") -> R.string.students
+        route.startsWith("student/") -> R.string.grade
+        route.startsWith("lesson/") -> R.string.journal
+        else -> R.string.chats
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(stringResource(title), fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    if (route != "home") IconButton(onClick = { nav.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = model::refresh, enabled = !model.busy) {
+                        Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
+                    }
+                    if (route != "settings") IconButton(onClick = { nav.navigate("settings") }) {
+                        Icon(Icons.Default.Settings, stringResource(R.string.settings))
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            if (tabs.any { it.route == route }) NavigationBar {
+                tabs.forEach { tab ->
+                    NavigationBarItem(selected = route == tab.route, onClick = {
+                        if (route != tab.route) nav.navigate(tab.route) {
+                            popUpTo("home") { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }, icon = { Icon(tab.icon, null) }, label = { Text(stringResource(tab.label)) },
+                        alwaysShowLabel = false)
+                }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (!model.online) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(stringResource(R.string.offline))
+                        if (model.savedAt != 0L) Text(stringResource(R.string.last_sync,
+                            displayTime(Instant.ofEpochMilli(model.savedAt).toString())),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            NavHost(nav, "home", Modifier.weight(1f), enterTransition = { fadeIn() },
+                exitTransition = { fadeOut() }, popEnterTransition = { fadeIn() }, popExitTransition = { fadeOut() }) {
+                composable("home") { Dashboard(model) { nav.navigate("lesson/$it") } }
+                composable("schedule") { ScheduleScreen(model) { nav.navigate("lesson/$it") } }
+                composable("journal") {
+                    if (model.teacher) GroupsScreen(model) { nav.navigate("group/$it") }
+                    else MarksOverview(model, model.tables["students"]?.firstOrNull()?.id().orEmpty())
+                }
+                composable("group/{id}") { screen ->
+                    StudentsScreen(model, screen.arguments?.getString("id").orEmpty()) { nav.navigate("student/$it") }
+                }
+                composable("student/{id}") {
+                    MarksOverview(model, it.arguments?.getString("id").orEmpty())
+                }
+                composable("lesson/{id}") {
+                    LessonRegister(model, it.arguments?.getString("id").orEmpty())
+                }
+                composable("reports") { ReportsScreen(model) }
+                composable("chats") {
+                    ContactsScreen(model) { id, contact -> nav.navigate("chat/$id/$contact") }
+                }
+                composable("chat/{id}/{contact}") {
+                    ConversationScreen(model, it.arguments?.getString("id").orEmpty(),
+                        it.arguments?.getString("contact").orEmpty())
+                }
+                composable("settings") { SettingsScreen(model) }
             }
         }
     }
@@ -190,11 +241,11 @@ private fun SettingsScreen(model: DiaryModel) {
             }
         }
         SectionTitle(stringResource(R.string.language))
-        val current = AppCompatDelegate.getApplicationLocales()[0]?.language.orEmpty()
+        val current = LocalConfiguration.current.locales[0].language
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("ky" to "Кыргызча", "ru" to "Русский", "en" to "English").forEach { (code, name) ->
+            diaryLanguages.forEach { (code, name) ->
                 FilterChip(selected = current == code, onClick = {
-                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(code))
+                    model.selectLanguage(code)
                 }, label = { Text(name) })
             }
         }

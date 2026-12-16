@@ -21,6 +21,7 @@ jobs:
     env:
       SUPABASE_URL: ${{ vars.DIARY_SUPABASE_URL }}
       SUPABASE_PUBLISHABLE_KEY: ${{ vars.DIARY_SUPABASE_PUBLISHABLE_KEY }}
+      DIARY_ENABLE_DEMO_ALIAS: ${{ vars.DIARY_ENABLE_DEMO_ALIAS || 'false' }}
       DIARY_VERSION_CODE: ${{ github.run_number }}
       DIARY_STORE_PASSWORD: ${{ secrets.DIARY_STORE_PASSWORD }}
       DIARY_KEY_ALIAS: ${{ secrets.DIARY_KEY_ALIAS }}

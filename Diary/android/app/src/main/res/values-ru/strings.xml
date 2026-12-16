@@ -63,4 +63,6 @@
     <string name="hide_password">Скрыть пароль</string>
     <string name="role_mismatch">Выберите роль, назначенную этому аккаунту</string>
     <string name="login_error">Проверьте логин и пароль</string>
+    <string name="sign_in_network">Проверьте подключение к интернету и повторите попытку.</string>
+    <string name="sign_in_rate_limit">Слишком много попыток. Подождите немного и попробуйте снова.</string>
 </resources>

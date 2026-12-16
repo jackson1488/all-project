@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -125,8 +127,8 @@ private class SessionStore(context: Context) {
     fun clear() = preferences.edit().remove("record").apply()
 }
 
-enum class SignInRole(val value: String) {
-    Teacher("teacher"), Student("student")
+enum class SignInRole(val value: String, val demoLogin: String) {
+    Teacher("teacher", "teacher01"), Student("student", "student01")
 }
 
 private val loginFormat = Regex("[a-z0-9][a-z0-9_-]*(?:[.][a-z0-9][a-z0-9_-]*)*")
@@ -192,6 +194,8 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
     private val refreshLock = Mutex()
     private var session = store.read()
     private val preferences = application.getSharedPreferences("diary", Context.MODE_PRIVATE)
+    private val selectedLanguage = MutableStateFlow(preferences.getString("language", null))
+    val language = selectedLanguage.asStateFlow()
     private var loadJob: Job? = null
     private var signedInGeneration = 0
     val notices = MutableSharedFlow<Int>(extraBufferCapacity = 8)
@@ -200,6 +204,8 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
     var tables by mutableStateOf(mapOf<String, List<JSONObject>>())
         private set
     var busy by mutableStateOf(false)
+        private set
+    var signInError by mutableStateOf<Int?>(null)
         private set
     var starting by mutableStateOf(session != null)
         private set
@@ -225,27 +231,43 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         preferences.edit().putString("theme", value).apply()
     }
 
+    fun selectLanguage(code: String) {
+        if (diaryLanguages.none { it.first == code } || selectedLanguage.value == code) return
+        selectedLanguage.value = code
+        preferences.edit().putString("language", code).apply()
+    }
+
+    fun dismissSignInError() {
+        signInError = null
+    }
+
     fun login(login: String, password: String, role: SignInRole) {
         if (busy) return
         val username = normalizedLogin(login) ?: return
+        val account = if (BuildConfig.ENABLE_DEMO_ALIAS && username == "demo") role.demoLogin else username
+        signInError = null
         loadJob = viewModelScope.launch {
             busy = true
             try {
                 val response = api.call("/auth/v1/token", "POST", parameters = mapOf("grant_type" to "password"),
-                    body = obj("email" to "$username@diary.example", "password" to password))
+                    body = obj("email" to "$account@diary.example", "password" to password))
                 session = Session.from(JSONObject(response))
                 load(role)
                 session?.let(store::save)
             } catch (error: NetworkError) {
                 clearSession()
-                notices.tryEmit(if (error.status in listOf(400, 401)) R.string.login_error
-                else if (error.status == 403) R.string.role_error else R.string.error)
+                signInError = when (error.status) {
+                    400, 401 -> R.string.login_error
+                    403 -> R.string.role_error
+                    429 -> R.string.sign_in_rate_limit
+                    else -> R.string.error
+                }
             } catch (_: RoleMismatch) {
                 clearSession()
-                notices.tryEmit(R.string.role_mismatch)
+                signInError = R.string.role_mismatch
             } catch (_: IOException) {
                 clearSession()
-                notices.tryEmit(R.string.error)
+                signInError = R.string.sign_in_network
             } finally {
                 busy = false
             }

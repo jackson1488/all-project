@@ -18,6 +18,8 @@ android {
         targetSdk = 35
         versionCode = providers.environmentVariable("DIARY_VERSION_CODE").orElse("1").get().toInt()
         versionName = "1.0"
+        buildConfigField("boolean", "ENABLE_DEMO_ALIAS",
+            (providers.environmentVariable("DIARY_ENABLE_DEMO_ALIAS").orNull == "true").toString())
         buildConfigField("String", "SUPABASE_URL", "\"${publicUrl.get()}\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"${publicKey.get()}\"")
     }

@@ -28,12 +28,22 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.UUID
 
 private val COLLEGE_ZONE = ZoneId.of("Asia/Bishkek")
-private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
 
-fun displayTime(date: String): String = runCatching {
+@Composable
+fun displayTime(date: String): String {
+    val locale = LocalConfiguration.current.locales[0]
+    return runCatching {
+        val format = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
+        Instant.parse(date).atZone(COLLEGE_ZONE).format(format)
+    }.getOrDefault(date)
+}
+
+private fun editableTime(date: String): String = runCatching {
     Instant.parse(date).atZone(COLLEGE_ZONE).format(timeFormat)
 }.getOrDefault(date)
 
@@ -148,8 +158,8 @@ fun ScheduleScreen(model: DiaryModel, open: (String) -> Unit) {
 @Composable
 private fun LessonEditor(model: DiaryModel, assignments: List<JSONObject>, original: JSONObject?, close: () -> Unit) {
     var assignmentId by remember { mutableStateOf(original?.text("assignment_id") ?: assignments.first().id()) }
-    var start by remember { mutableStateOf(original?.let { displayTime(it.text("starts_at")) } ?: "") }
-    var end by remember { mutableStateOf(original?.let { displayTime(it.text("ends_at")) } ?: "") }
+    var start by remember { mutableStateOf(original?.let { editableTime(it.text("starts_at")) } ?: "") }
+    var end by remember { mutableStateOf(original?.let { editableTime(it.text("ends_at")) } ?: "") }
     var room by remember { mutableStateOf(original?.text("room").orEmpty()) }
     val startDate = runCatching { LocalDateTime.parse(start, timeFormat).atZone(COLLEGE_ZONE) }.getOrNull()
     val endDate = runCatching { LocalDateTime.parse(end, timeFormat).atZone(COLLEGE_ZONE) }.getOrNull()

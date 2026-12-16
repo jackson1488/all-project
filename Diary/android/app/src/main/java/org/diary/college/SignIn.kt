@@ -1,8 +1,13 @@
 package org.diary.college
 
-import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -38,14 +43,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.os.LocaleListCompat
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 
 private val CardShape = RoundedCornerShape(24.dp)
 private val FieldShape = RoundedCornerShape(18.dp)
-private val Languages = listOf("ky" to "Кыргызча", "ru" to "Русский", "en" to "English")
 
 private val SignInRole.label: Int
     get() = when (this) {
@@ -66,13 +69,21 @@ fun SignIn(model: DiaryModel, modifier: Modifier = Modifier) {
         navController = nav,
         startDestination = "choose-role",
         modifier = modifier.fillMaxSize(),
-        enterTransition = { fadeIn() },
-        exitTransition = { fadeOut() },
-        popEnterTransition = { fadeIn() },
-        popExitTransition = { fadeOut() }
+        enterTransition = {
+            slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 7 } + fadeIn(tween(250))
+        },
+        exitTransition = {
+            slideOutHorizontally(tween(250, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(190))
+        },
+        popEnterTransition = {
+            slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(220))
+        },
+        popExitTransition = {
+            slideOutHorizontally(tween(270, easing = FastOutSlowInEasing)) { it / 7 } + fadeOut(tween(210))
+        }
     ) {
         composable("choose-role") {
-            EntryScreen {
+            EntryScreen(model) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(stringResource(R.string.sign_in_title), style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
@@ -80,14 +91,17 @@ fun SignIn(model: DiaryModel, modifier: Modifier = Modifier) {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SignInRole.entries.forEach { role ->
-                        RoleCard(role) { nav.navigate(role.value) { launchSingleTop = true } }
+                        RoleCard(role) {
+                            model.dismissSignInError()
+                            nav.navigate(role.value) { launchSingleTop = true }
+                        }
                     }
                 }
             }
         }
         SignInRole.entries.forEach { role ->
             composable(role.value) {
-                EntryScreen(back = { nav.popBackStack() }) {
+                EntryScreen(model, back = { nav.popBackStack() }) {
                     Credentials(model, role)
                 }
             }
@@ -96,7 +110,7 @@ fun SignIn(model: DiaryModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EntryScreen(back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+private fun EntryScreen(model: DiaryModel, back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()),
@@ -113,7 +127,7 @@ private fun EntryScreen(back: (() -> Unit)? = null, content: @Composable ColumnS
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                         }
                     }
-                    LanguageMenu()
+                    LanguageMenu(model)
                 }
                 Spacer(Modifier.height(if (back == null) 48.dp else 22.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -133,10 +147,10 @@ private fun EntryScreen(back: (() -> Unit)? = null, content: @Composable ColumnS
 }
 
 @Composable
-private fun LanguageMenu() {
+private fun LanguageMenu(model: DiaryModel) {
     var expanded by remember { mutableStateOf(false) }
     val active = LocalConfiguration.current.locales[0].language
-    val label = Languages.firstOrNull { it.first == active }?.second ?: "English"
+    val label = diaryLanguages.firstOrNull { it.first == active }?.second ?: "English"
     Box {
         OutlinedButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)) {
             Icon(Icons.Default.Language, contentDescription = stringResource(R.string.language), modifier = Modifier.size(18.dp))
@@ -144,10 +158,10 @@ private fun LanguageMenu() {
             Text(label)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            Languages.forEach { (code, name) ->
+            diaryLanguages.forEach { (code, name) ->
                 DropdownMenuItem(text = { Text(name) }, onClick = {
                     expanded = false
-                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(code))
+                    model.selectLanguage(code)
                 })
             }
         }
@@ -198,10 +212,14 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
         Text(stringResource(role.label), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.enter_credentials), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Card(shape = CardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    OutlinedCard(
+        shape = CardShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             OutlinedTextField(
-                value = login, onValueChange = { login = it.take(64) },
+                value = login, onValueChange = { login = it.take(64); model.dismissSignInError() },
                 modifier = Modifier.fillMaxWidth(), shape = FieldShape, singleLine = true,
                 label = { Text(stringResource(R.string.username)) },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
@@ -211,7 +229,7 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
                 enabled = !model.busy
             )
             OutlinedTextField(
-                value = password, onValueChange = { password = it },
+                value = password, onValueChange = { password = it; model.dismissSignInError() },
                 modifier = Modifier.fillMaxWidth(), shape = FieldShape, singleLine = true,
                 label = { Text(stringResource(R.string.password)) },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
@@ -228,6 +246,13 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 enabled = !model.busy
             )
+            val error = model.signInError
+            AnimatedVisibility(error != null) {
+                error?.let {
+                    Text(stringResource(it), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
             Button(onClick = submit, enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = FieldShape) {
                 if (model.busy) {

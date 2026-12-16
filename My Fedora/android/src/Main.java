@@ -205,11 +205,11 @@ public class Main extends Activity {
             if(activeProfile!=null&&!authBlocked&&!connecting)scheduleConnection(0);
         });
     }
-    JSONObject disconnected(){
+    JSONObject disconnected()throws JSONException{
         String state=connectionState;
-        return new JSONObject(java.util.Map.of("error",state.equals("credentials")
+        return new JSONObject().put("error",state.equals("credentials")
             ?"Проверь пароль SSH в настройках":state.equals("hostkey")
-            ?"Отпечаток SSH изменился":"Ждём подключения к Фёдору","connection",state));
+            ?"Отпечаток SSH изменился":"Ждём подключения к Фёдору").put("connection",state);
     }
     protected void onStop(){
         super.onStop();foreground=false;

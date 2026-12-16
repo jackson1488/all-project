@@ -25,10 +25,10 @@ internal fun DiaryLanguage(model: DiaryModel, content: @Composable () -> Unit) {
         Configuration(configuration).apply { setLocales(LocaleList(Locale.forLanguageTag(locale))) }
     }
     val localizedContext = remember(context, localizedConfiguration) {
-        val resources = context.createConfigurationContext(localizedConfiguration).resources
+        val translatedResources = context.createConfigurationContext(localizedConfiguration).resources
         object : ContextWrapper(context) {
-            override fun getResources() = resources
-            override fun getAssets() = resources.assets
+            override fun getResources() = translatedResources
+            override fun getAssets() = translatedResources.assets
         }
     }
     CompositionLocalProvider(

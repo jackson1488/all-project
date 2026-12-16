@@ -55,7 +55,7 @@ insert into public.assignments(teacher_id,group_id,subject_id)
 select u.id,g.id,s.id from public.groups g cross join subjects s
 join auth.users u on u.email='teacher' || lpad(s.n::text,2,'0') || '@diary.example'
 where g.code ~ '^DEMO-(0[1-9]|1[0-9]|20)$'
-on conflict(group_id,subject_id) do nothing;
+on conflict do nothing;
 
 with timetable as (
   select a.id assignment_id,a.group_id,

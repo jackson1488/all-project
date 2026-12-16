@@ -21,6 +21,7 @@ import org.json.*;
 
 public class Main extends Activity {
     WebView web;
+    final SshTerminal terminal=new SshTerminal(this);
     File pages;
     SharedPreferences prefs;
     ExecutorService pool=Executors.newFixedThreadPool(2);
@@ -58,8 +59,8 @@ public class Main extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 try{
-                    if(url.matches("https://myfedora.invalid/(index.html|ui.js|style.css)"))
-                        return new WebResourceResponse(url.endsWith("js")?"application/javascript":url.endsWith("css")?"text/css":"text/html","UTF-8",getAssets().open(r.getUrl().getLastPathSegment()));
+                    if(url.matches("https://myfedora.invalid/(index[.]html|ui[.]js|style[.]css|vendor/(xterm[.]js|xterm[.]css|addon-fit[.]js))"))
+                        return new WebResourceResponse(url.endsWith("js")?"application/javascript":url.endsWith("css")?"text/css":"text/html","UTF-8",getAssets().open(r.getUrl().getPath().substring(1)));
                 }catch(Exception ignored){}
                 return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
             }
@@ -68,7 +69,7 @@ public class Main extends Activity {
         web.loadUrl("https://myfedora.invalid/index.html");
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pdf",exportId);}
-    protected void onDestroy(){unlockWorker.shutdown();pool.shutdownNow();web.destroy();super.onDestroy();}
+    protected void onDestroy(){terminal.destroy();unlockWorker.shutdown();pool.shutdownNow();web.destroy();super.onDestroy();}
     void js(String s){runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript(s,null);});}
     void notice(String s){js("note("+JSONObject.quote(s)+")");}
     File page(String id)throws IOException{
@@ -150,6 +151,7 @@ public class Main extends Activity {
     }
     volatile com.jcraft.jsch.Session ssh;
     void logout(){
+        terminal.close();
         com.jcraft.jsch.Session old=ssh;ssh=null;
         if(old!=null)old.disconnect();
     }
@@ -233,6 +235,17 @@ public class Main extends Activity {
         }finally{ch.disconnect();}
     }
     class Bridge {
+        @JavascriptInterface public void terminalOpen(int id,int cols,int rows,boolean opencode){
+            if(access.enabled)terminal.open(id,cols,rows,opencode);
+        }
+        @JavascriptInterface public void terminalInput(int id,String data){
+            if(access.enabled)terminal.input(id,data);
+        }
+        @JavascriptInterface public void terminalResize(int id,int cols,int rows){
+            if(access.enabled)terminal.resize(id,cols,rows);
+        }
+        @JavascriptInterface public void terminalAck(int id){terminal.acknowledge(id);}
+        @JavascriptInterface public void terminalClose(int id){terminal.close(id);}
         @JavascriptInterface public void call(int id,String input){
             if(!access.enabled)return;
             pool.execute(()->{

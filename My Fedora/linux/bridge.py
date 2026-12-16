@@ -10,24 +10,56 @@ SERVICES = {'OpenCode': None,
             'RustDesk': ['/usr/bin/rustdesk'],
             'OmniRoute': [str(HOME/'анимация/omniroute/start.sh')]}
 
-def files(path):
-    # Walk open directory handles without following symlinks or crossing mounts.
-    if not isinstance(path, list) or len(path) > 40:
+def mount_id(fd):
+    return next(line for line in Path(f'/proc/self/fdinfo/{fd}').read_text().splitlines() if line.startswith('mnt_id:'))
+
+def safe_name(name):
+    if not isinstance(name,str) or not name or name.startswith('.') or '/' in name or '\x00' in name:
         raise ValueError()
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    fd = os.open(HOME, flags)
-    def mount(d):
-        return next(x for x in Path(f'/proc/self/fdinfo/{d}').read_text().splitlines() if x.startswith('mnt_id:'))
+    return name
+
+def open_directory(path):
+    if not isinstance(path,list) or len(path)>40:
+        raise ValueError()
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    fd=os.open(HOME,flags)
     try:
-        root = mount(fd)
+        root=mount_id(fd)
         for name in path:
-            if not name or name.startswith('.') or '/' in name or '\x00' in name:
-                raise ValueError()
-            child = os.open(name, flags, dir_fd=fd)
+            child=os.open(safe_name(name),flags,dir_fd=fd)
             os.close(fd)
-            fd = child
-            if mount(fd) != root or os.fstat(fd).st_uid != os.getuid():
+            fd=child
+            if mount_id(fd)!=root or os.fstat(fd).st_uid!=os.getuid():
                 raise PermissionError()
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def open_file_on_desktop(path,name):
+    name=safe_name(name)
+    parent=open_directory(path)
+    try:
+        descriptor=os.open(name,os.O_PATH|os.O_NOFOLLOW,dir_fd=parent)
+        try:
+            metadata=os.fstat(descriptor)
+            if metadata.st_uid!=os.getuid() or not stat.S_ISREG(metadata.st_mode) or mount_id(descriptor)!=mount_id(parent):
+                raise PermissionError()
+            full=HOME.joinpath(*path,name)
+            if Path(os.readlink(f'/proc/self/fd/{descriptor}'))!=full:
+                raise PermissionError()
+            result=command('/usr/bin/gio','open',str(full))
+            if result.returncode:
+                raise RuntimeError('Fedora не смогла открыть файл.')
+            return {'opened':True}
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(parent)
+
+def files(path):
+    fd=open_directory(path)
+    try:
         out = []
         for n in sorted(os.listdir(fd), key=str.casefold):
             if n.startswith('.'):
@@ -399,6 +431,8 @@ def dispatch(q):
         return desktop_icons(q['ids'])
     if action == 'save':
         return store(q)
+    if action=='open_file':
+        return open_file_on_desktop(q['path'],q['name'])
     if action == 'files':
         return {'items':files(q['path'])}
     if action == 'chat':

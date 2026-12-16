@@ -6,6 +6,7 @@ const paths={
  desktop:'M2 4h20v13H2z M12 17v4 M7 21h10',
  route:'M5 6v12M5 12c10 0 5-6 14-6M5 12c10 0 5 6 14 6 M16 3l3 3-3 3 M16 15l3 3-3 3',
  shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6z M8 12l3 3 5-6',
+ terminal:'M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4',
  home:'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
  chat:'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5',
  camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0.4.6 0 1 1 8 0',
@@ -41,8 +42,8 @@ tabs.forEach((key,i)=>{
  if(i===2)b.setAttribute('aria-label','Сканировать документ');
 });
 let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=false,mutating=false;
-const nameMap={home:'My Fedora',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',settings:'Настройки',threads:'История чатов'};
-function lockUI(){unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
+const nameMap={home:'My Fedora',terminal:'Терминал',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',settings:'Настройки',threads:'История чатов'};
+function lockUI(){closeTerminal();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
 function loggedIn(){unlocked=true;go('home')}
 function connectionReady(){if(unlocked&&['home','tasks','apps','files'].includes(screen))go(screen)}
 function backPage(){
@@ -54,7 +55,7 @@ function backPage(){
 $('#settings').innerHTML=svg('gear');$('#settings').onclick=()=>go('settings');
 $('#back').textContent='Назад';$('#back').onclick=backPage;
 function reset(key,title){
- rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
+ closeTerminal();rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
  [...nav.children].forEach((e,i)=>e.classList.toggle('on',tabs[i]===key||(key==='tasks'&&i===4)||(key==='archive'&&i===3)||(key==='threads'&&i===1)));
  $('header strong').textContent=title||nameMap[key];$('#back').hidden=['home','chat','apps'].includes(key)||(key==='files'&&!path.length);$('#settings').hidden=key==='settings';
@@ -77,7 +78,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.6');
+ el('small',main,'My Fedora  ·  0.4.7');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -242,6 +243,9 @@ function taskTable(){
 async function watch(key,current){
  monitor();let services,paint;
  if(key==='home'){
+  const commandRow=el('div',main,'','row terminal-actions');
+  btn(commandRow,'Терминал',()=>showTerminal(false),'primary','terminal');
+  btn(commandRow,'OpenCode CLI',()=>showTerminal(true),'','code');
   el('h2',main,'Быстрый запуск');services=el('div',main,'','services');
   btn(main,'Удалённый экран · RustDesk',()=>request('viewer'),'wide','desktop');
   const row=el('div',main,'','row');
@@ -299,6 +303,10 @@ async function go(key){
  if(key==='files')filterList(r.items,(list,a)=>{
    const e=item(list,a.name,a.folder?'Папка':Math.ceil(a.bytes/1024)+' КБ',a.folder?'files':'doc');
    if(a.folder)btn(e,'Открыть',()=>{path.push(a.name);go('files')});
+   else btn(e,'На ПК',()=>confirmAction('Открыть файл на Фёдоре?',a.name,async()=>{
+    const result=await request('open_file',{path:[...path],name:a.name});
+    if(result.opened)note('Открыто на Фёдоре');
+   }));
  });
  btn(main,'Обновить',()=>go(key),'wide','refresh');
 }
@@ -348,4 +356,71 @@ function chat(){
  if(historyLog.length&&!busy)btn(main,'Сохранить чат на ноутбуке',()=>saveCopy('Chats',{messages:historyLog}),'wide','doc');
  if(historyLog.length&&!busy)btn(main,'Новый диалог',()=>{historyLog=[];thread=Date.now();draft='';attachment='';go('chat')},'wide');
  window.scrollTo(0,document.body.scrollHeight);
+}
+
+
+let terminalSession=null,terminalSequence=0;
+function closeTerminal(){
+ if(!terminalSession)return;
+ const old=terminalSession;
+ terminalSession=null;
+ Phone.terminalClose(old.id);
+ old.resize.disconnect();
+ old.term.dispose();
+}
+function showTerminal(opencode){
+ const current=reset('terminal',opencode?'OpenCode CLI':'Терминал');
+ const area=el('div',main,'','terminal-area');
+ const bar=el('div',area,'','terminal-toolbar');
+ const status=el('span',bar,'Подключение к Фёдору…','terminal-status');
+ btn(bar,'Клавиатура',()=>term.focus());
+ const host=el('div',area,'','terminal-host');
+ const keys=el('div',area,'','terminal-keys');
+ const term=new Terminal({
+  cursorBlink:true,scrollback:2000,fontSize:13,minimumContrastRatio:2,
+  theme:{background:'#100d19',foreground:'#eee3fb',cursor:'#c690ff'}
+ });
+ const fit=new FitAddon.FitAddon();
+ term.loadAddon(fit);
+ term.open(host);
+ const id=++terminalSequence;
+ let ctrl=false,ready=false;
+ const send=data=>{
+  if(terminalSession?.id!==id||!ready)return;
+  if(ctrl){
+   ctrl=false;
+   ctrlButton.classList.remove('on');
+   if(data.length===1&&/^[a-z]$/i.test(data))data=String.fromCharCode(data.toUpperCase().charCodeAt(0)-64);
+  }
+  Phone.terminalInput(id,data);
+ };
+ const ctrlButton=btn(keys,'Ctrl',()=>{ctrl=!ctrl;ctrlButton.classList.toggle('on',ctrl)});
+ for(const [label,code] of [['Esc','\x1b'],['Tab','\t'],['↑','\x1b[A'],['↓','\x1b[B'],['←','\x1b[D'],['→','\x1b[C']]){
+  btn(keys,label,()=>send(code));
+ }
+ btn(keys,'Ctrl+C',()=>send('\x03'));
+ term.onData(send);
+ term.onResize(({cols,rows})=>Phone.terminalResize(id,cols,rows));
+ const resize=new ResizeObserver(()=>{if(terminalSession?.id===id)fit.fit()});
+ resize.observe(host);
+ terminalSession={id,term,resize,status,setReady(v){ready=v}};
+ requestAnimationFrame(()=>{
+  if(current!==rev||terminalSession?.id!==id)return;
+  fit.fit();
+  Phone.terminalOpen(id,term.cols,term.rows,opencode);
+ });
+}
+function terminalOutput(id,base64){
+ if(terminalSession?.id!==id)return;
+ const bytes=Uint8Array.from(atob(base64),ch=>ch.charCodeAt(0));
+ terminalSession.term.write(bytes,()=>Phone.terminalAck(id));
+}
+function terminalStatus(id,message){
+ if(terminalSession?.id!==id)return;
+ terminalSession.setReady(!message);
+ terminalSession.status.textContent=message||'Фёдор · SSH';
+ if(message==='SSH отключён'){
+  const bar=terminalSession.status.parentElement;
+  btn(bar,'Войти',()=>request('logout'));
+ }
 }

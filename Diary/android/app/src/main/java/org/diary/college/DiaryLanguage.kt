@@ -1,5 +1,6 @@
 package org.diary.college
 
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.os.LocaleList
 import androidx.compose.runtime.Composable
@@ -9,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import java.util.Locale
 
 internal val diaryLanguages = listOf("ky" to "Кыргызча", "ru" to "Русский", "en" to "English")
@@ -24,12 +24,16 @@ internal fun DiaryLanguage(model: DiaryModel, content: @Composable () -> Unit) {
     val localizedConfiguration = remember(configuration, locale) {
         Configuration(configuration).apply { setLocales(LocaleList(Locale.forLanguageTag(locale))) }
     }
-    val resources = remember(context, localizedConfiguration) {
-        context.createConfigurationContext(localizedConfiguration).resources
+    val localizedContext = remember(context, localizedConfiguration) {
+        val resources = context.createConfigurationContext(localizedConfiguration).resources
+        object : ContextWrapper(context) {
+            override fun getResources() = resources
+            override fun getAssets() = resources.assets
+        }
     }
     CompositionLocalProvider(
         LocalConfiguration provides localizedConfiguration,
-        LocalResources provides resources,
+        LocalContext provides localizedContext,
         content = content
     )
 }

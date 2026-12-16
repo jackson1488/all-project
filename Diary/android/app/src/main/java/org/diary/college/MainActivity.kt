@@ -31,7 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -109,7 +109,7 @@ private val Chats = Tab("chats", R.string.chats, Icons.AutoMirrored.Filled.Chat)
 private fun DiaryApp(model: DiaryModel, onAppearance: (Boolean) -> Unit) {
     val dark = model.theme == "dark" || model.theme == "system" && isSystemInDarkTheme()
     SideEffect { onAppearance(dark) }
-    val resources by rememberUpdatedState(LocalResources.current)
+    val resources by rememberUpdatedState(LocalContext.current.resources)
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model) {
         model.notices.collect { message -> snackbar.showSnackbar(resources.getString(message)) }

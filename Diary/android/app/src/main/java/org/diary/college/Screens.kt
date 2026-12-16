@@ -110,6 +110,15 @@ fun Dashboard(model: DiaryModel, open: (String) -> Unit) {
                     Text(model.profile?.text("name").orEmpty(), style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold)
                     Text(stringResource(if (model.teacher) R.string.teacher else R.string.student))
+                    if (!model.teacher) {
+                        val student = model.rows("students").firstOrNull { it.text("account_id") == model.userId }
+                        val group = model.group(student?.text("group_id").orEmpty())
+                        if (group.isNotBlank()) {
+                            Text("${stringResource(R.string.group)} · $group",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
         }

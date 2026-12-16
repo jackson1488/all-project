@@ -46,7 +46,7 @@ fun ContactsScreen(model: DiaryModel, openDirect: (String, String) -> Unit, open
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !rooms, onClick = { rooms = false }, label = { Text(stringResource(R.string.direct_chats)) })
-                FilterChip(selected = rooms, onClick = { rooms = true }, label = { Text(stringResource(R.string.group_chats)) })
+                FilterChip(selected = rooms, onClick = { rooms = true }, label = { Text(stringResource(if (model.teacher) R.string.group_chats else R.string.group)) })
             }
             if (!rooms && model.teacher) Picker(stringResource(R.string.group), group,
                 listOf("" to stringResource(R.string.all)) + groups.map { it.id() to it.groupTitle() }, { group = it })

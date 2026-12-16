@@ -2,6 +2,8 @@ package org.diary.college
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -159,6 +161,22 @@ fun normalizedLogin(input: String, role: SignInRole): String? {
     return candidate.takeIf { it.length in 2..64 && loginFormat.matches(it) }
 }
 
+data class ChatThread(val id: String, val group: Boolean = false) {
+    val table: String get() = if (group) "group_messages" else "messages"
+    val column: String get() = if (group) "group_id" else "conversation_id"
+    fun documentPath(userId: String, messageId: String): String =
+        "${if (group) "group" else "direct"}/$id/$userId/$messageId"
+}
+
+private val documentMimeTypes = setOf(
+    "application/pdf", "text/plain", "image/jpeg", "image/png",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+)
+private const val DocumentLimit = 8 * 1024 * 1024
+private class InvalidDocument : IOException()
+
 private class NetworkError(val status: Int) : IOException()
 private class RoleMismatch : IOException()
 
@@ -186,10 +204,33 @@ private class DiaryApi {
         }
     }
 
-    fun subscribe(active: Session, conversation: String, onUpdate: () -> Unit): WebSocket {
-        val changes = obj("event" to "INSERT", "schema" to "public", "table" to "messages",
-            "filter" to "conversation_id=eq.$conversation")
-        return openSocket(active, "realtime:diary:$conversation", changes, onUpdate)
+    suspend fun uploadDocument(path: String, type: String, bytes: ByteArray, token: String) =
+        withContext(Dispatchers.IO) {
+            val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1/object/diary-documents/$path"
+            val request = Request.Builder().url(endpoint)
+                .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                .header("Authorization", "Bearer $token")
+                .post(bytes.toRequestBody(type.toMediaType())).build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val duplicate = response.code == 409 ||
+                        (response.code == 400 && response.body?.string().orEmpty().contains("Duplicate", ignoreCase = true))
+                    if (!duplicate) throw NetworkError(response.code)
+                }
+            }
+        }
+
+    suspend fun documentUrl(path: String, token: String): String {
+        val result = JSONObject(call("/storage/v1/object/sign/diary-documents/$path", "POST", token,
+            body = obj("expiresIn" to 60))).text("signedURL")
+        if (!result.startsWith("/object/sign/diary-documents/")) throw IOException("Invalid signed document URL")
+        return BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1" + result
+    }
+
+    fun subscribe(active: Session, thread: ChatThread, onUpdate: () -> Unit): WebSocket {
+        val changes = obj("event" to "INSERT", "schema" to "public", "table" to thread.table,
+            "filter" to "${thread.column}=eq.${thread.id}")
+        return openSocket(active, "realtime:diary:${thread.table}:${thread.id}", changes, onUpdate)
     }
 
     fun journalChanges(active: Session) = callbackFlow {
@@ -545,10 +586,10 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
     private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val messageLock = Mutex()
 
-    private suspend fun fetchMessages(conversation: String, version: Int) = messageLock.withLock {
+    private suspend fun fetchMessages(thread: ChatThread, version: Int) = messageLock.withLock {
         if (version != chatVersion.get()) return@withLock
         try {
-            val result = getRows("messages", mapOf("conversation_id" to "eq.$conversation",
+            val result = getRows(thread.table, mapOf(thread.column to "eq.${thread.id}",
                 "select" to "*,profiles(name)", "order" to "sent_at.desc,id.desc", "limit" to "100"))
             if (version == chatVersion.get()) messages = result.asReversed()
         } catch (_: IOException) {
@@ -556,11 +597,11 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshChat(conversation: String) {
-        viewModelScope.launch { fetchMessages(conversation, chatVersion.get()) }
+    fun refreshChat(thread: ChatThread) {
+        viewModelScope.launch { fetchMessages(thread, chatVersion.get()) }
     }
 
-    fun watchChat(conversation: String): List<Job> {
+    fun watchChat(thread: ChatThread): List<Job> {
         val version = chatVersion.incrementAndGet()
         messages = emptyList()
         val polling = viewModelScope.launch {
@@ -571,9 +612,9 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
                     if (ws == null || cycles % 5 == 0) {
                         ws?.close(1000, null)
                         val active = try { currentSession() } catch (_: IOException) { null }
-                        ws = active?.let { api.subscribe(it, conversation) { updates.tryEmit(Unit) } }
+                        ws = active?.let { api.subscribe(it, thread) { updates.tryEmit(Unit) } }
                     }
-                    fetchMessages(conversation, version)
+                    fetchMessages(thread, version)
                     ws?.send(heartbeat(cycles + 2))
                     cycles++
                     delay(10_000)
@@ -582,19 +623,57 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
                 ws?.close(1000, null)
             }
         }
-        val realtime = viewModelScope.launch { updates.collect { fetchMessages(conversation, version) } }
+        val realtime = viewModelScope.launch { updates.collect { fetchMessages(thread, version) } }
         return listOf(polling, realtime)
     }
 
-    fun sendMessage(conversation: String, id: String, body: String, done: () -> Unit) = viewModelScope.launch {
+    fun documentName(uri: Uri): String = getApplication<Application>().contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.take(180) else null
+        }.orEmpty()
+
+    fun openDocument(path: String, done: (String) -> Unit) = viewModelScope.launch {
         try {
-            api.call("/rest/v1/messages", "POST", currentSession().access,
-                parameters = mapOf("on_conflict" to "id"), prefer = "resolution=ignore-duplicates",
-                body = obj("id" to id, "conversation_id" to conversation, "sender_id" to userId, "body" to body.trim()))
-            done()
-            fetchMessages(conversation, chatVersion.get())
+            done(api.documentUrl(path, currentSession().access))
         } catch (_: IOException) {
             notices.tryEmit(R.string.error)
+        }
+    }
+
+    fun sendMessage(thread: ChatThread, id: String, body: String, document: Uri?, done: () -> Unit) = viewModelScope.launch {
+        try {
+            val active = currentSession()
+            val filePath = if (document == null) null else thread.documentPath(active.userId, id)
+            val fileName = if (document == null || filePath == null) null else withContext(Dispatchers.IO) {
+                val resolver = getApplication<Application>().contentResolver
+                val type = resolver.getType(document)?.takeIf { it in documentMimeTypes } ?: throw InvalidDocument()
+                val name = documentName(document).takeIf { it.isNotBlank() } ?: throw InvalidDocument()
+                val bytes = resolver.openInputStream(document)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var count = input.read(buffer)
+                    while (count >= 0) {
+                        if (output.size() + count > DocumentLimit) throw InvalidDocument()
+                        output.write(buffer, 0, count)
+                        count = input.read(buffer)
+                    }
+                    output.toByteArray()
+                } ?: throw InvalidDocument()
+                api.uploadDocument(filePath, type, bytes, active.access)
+                name
+            }
+            api.call("/rest/v1/${thread.table}", "POST", active.access,
+                parameters = mapOf("on_conflict" to "id"), prefer = "resolution=ignore-duplicates",
+                body = obj("id" to id, thread.column to thread.id, "sender_id" to active.userId, "body" to body.trim(),
+                    "file_path" to filePath, "file_name" to fileName))
+            done()
+            fetchMessages(thread, chatVersion.get())
+        } catch (_: InvalidDocument) {
+            notices.tryEmit(R.string.invalid_document)
+        } catch (_: IOException) {
+            notices.tryEmit(R.string.error)
+        } catch (_: SecurityException) {
+            notices.tryEmit(R.string.invalid_document)
         }
     }
 }

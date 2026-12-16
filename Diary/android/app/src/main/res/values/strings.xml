@@ -66,4 +66,17 @@
     <string name="sign_in_network">Check your connection and try again.</string>
     <string name="sign_in_rate_limit">Too many attempts. Wait a moment and try again.</string>
     <string name="name_or_username">Name or username</string>
+    <string name="grades">Grades</string>
+    <string name="lesson_topic">Topic</string>
+    <string name="homework">Homework</string>
+    <string name="previous_homework">Previous homework</string>
+    <string name="previous_week">Previous week</string>
+    <string name="next_week">Next week</string>
+    <string name="previous_month">Previous month</string>
+    <string name="next_month">Next month</string>
+    <string name="direct_chats">Direct</string>
+    <string name="group_chats">Groups</string>
+    <string name="group_room">Group chat</string>
+    <string name="attach_document">Attach document</string>
+    <string name="invalid_document">Choose a supported document up to 8 MB.</string>
 </resources>

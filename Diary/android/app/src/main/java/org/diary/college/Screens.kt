@@ -31,7 +31,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
 
-private val COLLEGE_ZONE = ZoneId.of("Asia/Bishkek")
+internal val COLLEGE_ZONE = ZoneId.of("Asia/Bishkek")
 private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
 
 @Composable
@@ -47,28 +47,31 @@ private fun editableTime(date: String): String = runCatching {
     Instant.parse(date).atZone(COLLEGE_ZONE).format(timeFormat)
 }.getOrDefault(date)
 
-private fun DiaryModel.rows(table: String) = tables[table].orEmpty()
-private fun DiaryModel.row(table: String, id: String) = rows(table).firstOrNull { it.id() == id }
-private fun DiaryModel.assignment(lesson: JSONObject) = row("assignments", lesson.text("assignment_id"))
-private fun DiaryModel.timetable() = rows("lessons").filter { !teacher || assignment(it)?.text("teacher_id") == userId }
-private fun JSONObject.groupTitle() = text("title").ifBlank { text("code") }
-private fun DiaryModel.group(id: String) = row("groups", id)?.groupTitle().orEmpty()
+internal fun DiaryModel.rows(table: String) = tables[table].orEmpty()
+internal fun DiaryModel.row(table: String, id: String) = rows(table).firstOrNull { it.id() == id }
+internal fun DiaryModel.assignment(lesson: JSONObject) = row("assignments", lesson.text("assignment_id"))
+internal fun DiaryModel.timetable() = rows("lessons").filter { lesson ->
+    val assignment = assignment(lesson)
+    assignment?.optBoolean("active", true) == true && (!teacher || assignment.text("teacher_id") == userId)
+}
+internal fun JSONObject.groupTitle() = text("title").ifBlank { text("code") }
+internal fun DiaryModel.group(id: String) = row("groups", id)?.groupTitle().orEmpty()
 
 @Composable
-private fun DiaryModel.subject(assignment: JSONObject?): String {
+internal fun DiaryModel.subject(assignment: JSONObject?): String {
     val subject = row("subjects", assignment?.text("subject_id").orEmpty())
     val language = LocalConfiguration.current.locales[0].language
     return subject?.text("name_$language")?.ifBlank { subject.text("name_en") }.orEmpty()
 }
 
 @Composable
-private fun Empty() {
+internal fun Empty() {
     Text(stringResource(R.string.empty), color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(vertical = 18.dp))
 }
 
 @Composable
-private fun CardRow(title: String, detail: String = "", click: (() -> Unit)? = null,
+internal fun CardRow(title: String, detail: String = "", click: (() -> Unit)? = null,
                     actions: @Composable RowScope.() -> Unit = {}) {
     val modifier = Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(onClick = click) else Modifier)
     Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -85,7 +88,7 @@ private fun CardRow(title: String, detail: String = "", click: (() -> Unit)? = n
 }
 
 @Composable
-private fun Feed(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun Feed(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp,
         top = LocalDiaryTopInset.current + 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
@@ -128,41 +131,13 @@ private fun LessonCard(model: DiaryModel, lesson: JSONObject, open: () -> Unit, 
 }
 
 @Composable
-fun ScheduleScreen(model: DiaryModel, open: (String) -> Unit) {
-    val own = model.rows("assignments").filter { it.text("teacher_id") == model.userId }
-    val lessons = model.timetable()
-    var edit by remember { mutableStateOf<JSONObject?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var selected by rememberSaveable { mutableStateOf("") }
-    val shown = lessons.filter { selected.isEmpty() || it.text("group_id") == selected }
-    Feed {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Picker(stringResource(R.string.group), selected,
-                    listOf("" to stringResource(R.string.all)) + model.rows("groups").map { it.id() to it.groupTitle() },
-                    { selected = it }, Modifier.weight(1f))
-                if (model.teacher && own.isNotEmpty()) IconButton(onClick = { adding = true }, enabled = model.online) {
-                    Icon(Icons.Default.Add, stringResource(R.string.add))
-                }
-            }
-        }
-        if (shown.isEmpty()) item { Empty() }
-        items(shown, key = { it.id() }) { lesson ->
-            val canEdit = model.online && own.any { it.id() == lesson.text("assignment_id") }
-            LessonCard(model, lesson, { open(lesson.id()) }, if (canEdit) ({ edit = lesson }) else null)
-        }
-    }
-    if (adding || edit != null) {
-        LessonEditor(model, own, edit) { adding = false; edit = null }
-    }
-}
-
-@Composable
-private fun LessonEditor(model: DiaryModel, assignments: List<JSONObject>, original: JSONObject?, close: () -> Unit) {
+internal fun LessonEditor(model: DiaryModel, assignments: List<JSONObject>, original: JSONObject?, close: () -> Unit) {
     var assignmentId by remember { mutableStateOf(original?.text("assignment_id") ?: assignments.first().id()) }
     var start by remember { mutableStateOf(original?.let { editableTime(it.text("starts_at")) } ?: "") }
     var end by remember { mutableStateOf(original?.let { editableTime(it.text("ends_at")) } ?: "") }
     var room by remember { mutableStateOf(original?.text("room").orEmpty()) }
+    var topic by remember { mutableStateOf(original?.text("topic").orEmpty()) }
+    var homework by remember { mutableStateOf(original?.text("homework").orEmpty()) }
     val startDate = runCatching { LocalDateTime.parse(start, timeFormat).atZone(COLLEGE_ZONE) }.getOrNull()
     val endDate = runCatching { LocalDateTime.parse(end, timeFormat).atZone(COLLEGE_ZONE) }.getOrNull()
     val valid = startDate != null && endDate != null && endDate.isAfter(startDate)
@@ -174,6 +149,8 @@ private fun LessonEditor(model: DiaryModel, assignments: List<JSONObject>, origi
                 DiaryField(start, { start = it }, label = { Text(stringResource(R.string.starts)) }, singleLine = true)
                 DiaryField(end, { end = it }, label = { Text(stringResource(R.string.ends)) }, singleLine = true)
                 DiaryField(room, { room = it }, label = { Text(stringResource(R.string.room)) }, singleLine = true)
+                DiaryField(topic, { topic = it.take(500) }, label = { Text(stringResource(R.string.lesson_topic)) }, maxLines = 3)
+                DiaryField(homework, { homework = it.take(1000) }, label = { Text(stringResource(R.string.homework)) }, maxLines = 4)
                 if (!valid && start.isNotBlank() && end.isNotBlank()) Text(stringResource(R.string.invalid_time),
                     color = MaterialTheme.colorScheme.error)
             }
@@ -183,32 +160,23 @@ private fun LessonEditor(model: DiaryModel, assignments: List<JSONObject>, origi
                 model.modify("lessons", if (original == null) "POST" else "PATCH",
                     obj("assignment_id" to assignmentId, "group_id" to assignment.text("group_id"),
                         "starts_at" to startDate?.toInstant().toString(), "ends_at" to endDate?.toInstant().toString(),
-                        "room" to room.trim()), original?.id(), close)
+                        "room" to room.trim(), "topic" to topic.trim(), "homework" to homework.trim()), original?.id(), close)
             }) { Text(stringResource(R.string.save)) }
         }, dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
 fun GroupsScreen(model: DiaryModel, open: (String) -> Unit) {
-    var adding by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<JSONObject?>(null) }
-    val groups = model.rows("groups")
+    val subjects = model.rows("assignments")
+        .filter { it.text("teacher_id") == model.userId && it.optBoolean("active", true) }
+        .groupBy { it.text("group_id") }
+    val groups = model.rows("groups").filter { it.id() in subjects }
     Feed {
-        item { HeaderAction(stringResource(R.string.groups), model.online) { adding = true } }
         if (groups.isEmpty()) item { Empty() }
         items(groups, key = { it.id() }) { group ->
-            CardRow(group.groupTitle(), click = { open(group.id()) }) {
-                if (model.online && group.text("owner_id") == model.userId) {
-                    IconButton(onClick = { removing = group }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
-                }
-            }
+            val detail = subjects[group.id()].orEmpty().map { model.subject(it) }.distinct().joinToString(" · ")
+            CardRow(group.groupTitle(), detail, { open(group.id()) })
         }
-    }
-    if (adding) EditName(R.string.group_code, "", model.busy, { adding = false }) { value ->
-        model.modify("groups", "POST", obj("code" to value, "owner_id" to model.userId)) { adding = false }
-    }
-    removing?.let { record ->
-        ConfirmDelete({ removing = null }, model.busy) { model.modify("groups", "DELETE", id = record.id()) { removing = null } }
     }
 }
 
@@ -272,7 +240,7 @@ private fun ConfirmDelete(close: () -> Unit, busy: Boolean, delete: () -> Unit) 
 }
 
 @Composable
-private fun Picker(label: String, value: String, options: List<Pair<String, String>>, change: (String) -> Unit,
+internal fun Picker(label: String, value: String, options: List<Pair<String, String>>, change: (String) -> Unit,
                    modifier: Modifier = Modifier) {
     var visible by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -330,7 +298,7 @@ private fun markLabel(mark: JSONObject?): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MarkEditor(name: String, original: JSONObject?, busy: Boolean, close: () -> Unit,
+internal fun MarkEditor(name: String, original: JSONObject?, busy: Boolean, close: () -> Unit,
                        save: (Int?, String?) -> Unit) {
     var grade by remember { mutableStateOf(original?.text("grade").orEmpty()) }
     var attendance by remember { mutableStateOf(original?.text("attendance").orEmpty()) }
@@ -435,70 +403,6 @@ fun ReportsScreen(model: DiaryModel) {
         items(model.rows("students").filter { it.id() in byStudent }, key = { it.id() }) { student ->
             Text(student.text("name"), fontWeight = FontWeight.SemiBold)
             Summary(byStudent[student.id()].orEmpty())
-        }
-    }
-}
-
-@Composable
-fun ContactsScreen(model: DiaryModel, open: (String, String) -> Unit) {
-    LaunchedEffect(model.online) { if (model.online) model.loadContacts() }
-    Feed {
-        item {
-            Text(stringResource(R.string.chat_notice), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SectionTitle(stringResource(R.string.contacts))
-        }
-        if (model.contacts.isEmpty()) item { Empty() }
-        items(model.contacts, key = { it.id() }) { contact ->
-            CardRow(contact.text("name"), click = if (model.online) ({
-                model.openChat(contact.id()) { open(it, contact.id()) }
-            }) else null)
-        }
-    }
-}
-
-@Composable
-fun ConversationScreen(model: DiaryModel, conversation: String, contact: String) {
-    var text by rememberSaveable(conversation) { mutableStateOf("") }
-    var pendingId by rememberSaveable(conversation) { mutableStateOf(UUID.randomUUID().toString()) }
-    var sending by remember { mutableStateOf(false) }
-    val list = rememberLazyListState()
-    DisposableEffect(conversation, model.online) {
-        val jobs = if (model.online) model.watchChat(conversation) else emptyList()
-        onDispose { jobs.forEach { it.cancel() } }
-    }
-    LaunchedEffect(model.messages.size) {
-        if (model.messages.isNotEmpty()) list.scrollToItem(model.messages.lastIndex)
-    }
-    Column(Modifier.fillMaxSize().imePadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp,
-        top = LocalDiaryTopInset.current + 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val participant = model.contacts.firstOrNull { it.id() == contact }?.text("name").orEmpty()
-        if (participant.isNotBlank()) SectionTitle(participant)
-        Text(stringResource(R.string.chat_notice), style = MaterialTheme.typography.bodySmall)
-        LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(model.messages, key = { it.id() }) { message ->
-                val mine = message.text("sender_id") == model.userId
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-                    Surface(color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(.8f)) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(message.text("body"))
-                            Text(displayTime(message.text("sent_at")), style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DiaryField(text, { text = it.take(4000); pendingId = UUID.randomUUID().toString() },
-                modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.message)) }, maxLines = 4,
-                enabled = !sending && model.online)
-            IconButton(enabled = model.online && !sending && text.isNotBlank(), onClick = {
-                sending = true
-                model.sendMessage(conversation, pendingId, text) {
-                    text = ""
-                    pendingId = UUID.randomUUID().toString()
-                }.invokeOnCompletion { sending = false }
-            }) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send)) }
         }
     }
 }

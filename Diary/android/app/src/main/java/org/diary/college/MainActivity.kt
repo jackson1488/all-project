@@ -165,11 +165,11 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "home"
     val tabs = if (model.teacher) listOf(Home, Schedule, Journal, Reports, Chats)
-        else listOf(Home, Schedule, Journal, Chats)
+        else listOf(Home, Schedule, Journal.copy(label = R.string.grades), Chats)
     val showTabs = tabs.any { it.route == route }
     val title = tabs.find { it.route == route }?.label ?: when {
         route == "settings" -> R.string.settings
-        route.startsWith("group/") -> R.string.students
+        route.startsWith("group/") -> R.string.journal
         route.startsWith("student/") -> R.string.grade
         route.startsWith("lesson/") -> R.string.journal
         else -> R.string.chats
@@ -212,7 +212,11 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                     onRefresh = {
                         model.refresh(showIndicator = true)
                         if (route == "chats") model.loadContacts()
-                        if (route.startsWith("chat/")) entry?.arguments?.getString("id")?.let(model::refreshChat)
+                        if (route.startsWith("chat/") || route.startsWith("groupchat/")) {
+                            entry?.arguments?.getString("id")?.let {
+                                model.refreshChat(ChatThread(it, group = route.startsWith("groupchat/")))
+                            }
+                        }
                     },
                     state = pullState,
                     modifier = Modifier.fillMaxSize().hazeSource(haze),
@@ -233,21 +237,26 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                             else MarksOverview(model, model.tables["students"]?.firstOrNull()?.id().orEmpty())
                         }
                         composable("group/{id}") { screen ->
-                            StudentsScreen(model, screen.arguments?.getString("id").orEmpty()) { nav.navigate("student/$it") }
+                            TeachingJournal(model, screen.arguments?.getString("id").orEmpty()) { nav.navigate("student/$it") }
                         }
                         composable("student/{id}") {
                             MarksOverview(model, it.arguments?.getString("id").orEmpty())
                         }
                         composable("lesson/{id}") {
-                            LessonRegister(model, it.arguments?.getString("id").orEmpty())
+                            val id = it.arguments?.getString("id").orEmpty()
+                            if (model.teacher) LessonRegister(model, id)
+                            else Feed { item { model.row("lessons", id)?.let { lesson -> ScheduleLesson(model, lesson) } } }
                         }
                         composable("reports") { ReportsScreen(model) }
                         composable("chats") {
-                            ContactsScreen(model) { id, contact -> nav.navigate("chat/$id/$contact") }
+                            ContactsScreen(model, { id, contact -> nav.navigate("chat/$id/$contact") }, { nav.navigate("groupchat/$it") })
                         }
                         composable("chat/{id}/{contact}") {
-                            ConversationScreen(model, it.arguments?.getString("id").orEmpty(),
+                            ConversationScreen(model, ChatThread(it.arguments?.getString("id").orEmpty()),
                                 it.arguments?.getString("contact").orEmpty())
+                        }
+                        composable("groupchat/{id}") {
+                            ConversationScreen(model, ChatThread(it.arguments?.getString("id").orEmpty(), group = true))
                         }
                         composable("settings") { SettingsScreen(model) }
                     }
@@ -259,7 +268,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                     modifier = Modifier.matteDiaryHeader(haze),
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     navigationIcon = {
-                        if (route != "home") IconButton(onClick = { nav.popBackStack() }) {
+                        if (!showTabs) IconButton(onClick = { nav.popBackStack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                         }
                     },

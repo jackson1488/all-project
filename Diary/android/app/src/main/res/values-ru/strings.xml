@@ -66,4 +66,17 @@
     <string name="sign_in_network">Проверьте подключение к интернету и повторите попытку.</string>
     <string name="sign_in_rate_limit">Слишком много попыток. Подождите немного и попробуйте снова.</string>
     <string name="name_or_username">Имя и фамилия или логин</string>
+    <string name="grades">Оценки</string>
+    <string name="lesson_topic">Тема</string>
+    <string name="homework">Задание</string>
+    <string name="previous_homework">Предыдущее задание</string>
+    <string name="previous_week">Прошлая неделя</string>
+    <string name="next_week">Следующая неделя</string>
+    <string name="previous_month">Прошлый месяц</string>
+    <string name="next_month">Следующий месяц</string>
+    <string name="direct_chats">Личные</string>
+    <string name="group_chats">Групповые</string>
+    <string name="group_room">Чат группы</string>
+    <string name="attach_document">Прикрепить документ</string>
+    <string name="invalid_document">Выберите поддерживаемый документ до 8 МБ.</string>
 </resources>

@@ -66,4 +66,17 @@
     <string name="sign_in_network">Интернет байланышын текшерип, кайра аракет кылыңыз.</string>
     <string name="sign_in_rate_limit">Аракеттер өтө көп болду. Бир аз күтүп, кайра аракет кылыңыз.</string>
     <string name="name_or_username">Аты-жөнү же логин</string>
+    <string name="grades">Баалар</string>
+    <string name="lesson_topic">Тема</string>
+    <string name="homework">Тапшырма</string>
+    <string name="previous_homework">Мурунку тапшырма</string>
+    <string name="previous_week">Мурунку апта</string>
+    <string name="next_week">Кийинки апта</string>
+    <string name="previous_month">Мурунку ай</string>
+    <string name="next_month">Кийинки ай</string>
+    <string name="direct_chats">Жеке</string>
+    <string name="group_chats">Топтук</string>
+    <string name="group_room">Топтун чаты</string>
+    <string name="attach_document">Документ тиркөө</string>
+    <string name="invalid_document">8 МБ чейинки колдоого алынган документти тандаңыз.</string>
 </resources>

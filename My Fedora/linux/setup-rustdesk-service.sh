@@ -6,7 +6,7 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
-rpm_file=${1:?Укажи путь к проверенному RPM RustDesk 1.5.5}
+rpm_file=$(realpath -e -- "${1:?Укажи путь к проверенному RPM RustDesk 1.5.5}")
 expected=0173b9749837c4a8cd6cf76de70788702d190189fbbb14b88cdcaf9ab3a5ca0e
 actual=$(sha256sum -- "$rpm_file")
 if [[ ${actual%% *} != "$expected" ]]; then
@@ -18,7 +18,7 @@ if ! id jackson >/dev/null 2>&1; then
     exit 1
 fi
 
-dnf install -y -- "$rpm_file"
+dnf install -y "$rpm_file"
 systemctl disable --now rustdesk.service
 
 install -d -m 0755 /usr/local/share/my-fedora

@@ -42,7 +42,7 @@ insert into public.students(group_id,student_number,name,account_id)
 select g.id, g.code || '-' || lpad(n::text,2,'0'),
   given_names[substring(g.code from 6)::int] || ' ' || surnames[n] ||
   case when substring(g.code from 6)::int > 10 then 'ова' else 'ов' end,
-  case when g.code='DEMO-01' and n=1 then (select id from auth.users where email='student01@diary.example') end
+  case when g.code='DEMO-01' and n=1 then (select id from auth.users where email in ('aibek.asanov@diary.example', 'student01@diary.example') order by email limit 1) end
 from public.groups g cross join generate_series(1,30) n cross join names
 where g.code ~ '^DEMO-(0[1-9]|1[0-9]|20)$'
 on conflict(student_number) do nothing;

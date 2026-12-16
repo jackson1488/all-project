@@ -65,4 +65,5 @@
     <string name="login_error">Check your username and password</string>
     <string name="sign_in_network">Check your connection and try again.</string>
     <string name="sign_in_rate_limit">Too many attempts. Wait a moment and try again.</string>
+    <string name="name_or_username">Name or username</string>
 </resources>

@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -111,14 +113,32 @@ fun SignIn(model: DiaryModel, modifier: Modifier = Modifier) {
 
 @Composable
 private fun EntryScreen(model: DiaryModel, back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val haze = remember { HazeState() }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 28.dp)) {
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.fillMaxSize().hazeSource(haze).verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                    .padding(start = 22.dp, end = 22.dp, bottom = 28.dp, top = 64.dp)) {
+                    Spacer(Modifier.height(if (back == null) 48.dp else 22.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Surface(Modifier.size(60.dp), shape = RoundedCornerShape(20.dp),
+                            color = colorResource(R.color.launcher_background)) {
+                            Image(painterResource(R.drawable.diary_foreground), contentDescription = null,
+                                modifier = Modifier.fillMaxSize())
+                        }
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(30.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
+                }
+            }
+            Box(Modifier.fillMaxWidth().matteDiaryHeader(haze), contentAlignment = Alignment.TopCenter) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                    Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 22.dp).heightIn(min = 64.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -129,18 +149,6 @@ private fun EntryScreen(model: DiaryModel, back: (() -> Unit)? = null, content: 
                     }
                     LanguageMenu(model)
                 }
-                Spacer(Modifier.height(if (back == null) 48.dp else 22.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Surface(Modifier.size(60.dp), shape = RoundedCornerShape(20.dp),
-                        color = colorResource(R.color.launcher_background)) {
-                        Image(painterResource(R.drawable.diary_foreground), contentDescription = null,
-                            modifier = Modifier.fillMaxSize())
-                    }
-                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(30.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
             }
         }
     }
@@ -199,7 +207,7 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
     var password by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val validLogin = normalizedLogin(login) != null
+    val validLogin = normalizedLogin(login, role) != null
     val canSubmit = validLogin && password.isNotEmpty() && !model.busy
     val submit: () -> Unit = {
         if (canSubmit) {
@@ -221,9 +229,10 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
             DiaryField(
                 value = login, onValueChange = { login = it.take(64); model.dismissSignInError() },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text(stringResource(R.string.username)) },
+                label = { Text(stringResource(if (acceptsStudentName(role)) R.string.name_or_username else R.string.username)) },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+                keyboardOptions = KeyboardOptions(keyboardType = if (acceptsStudentName(role)) KeyboardType.Text else KeyboardType.Ascii,
+                    imeAction = ImeAction.Next),
                 keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
                 isError = login.isNotBlank() && !validLogin,
                 enabled = !model.busy

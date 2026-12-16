@@ -65,4 +65,5 @@
     <string name="login_error">Логин менен сырсөздү текшериңиз</string>
     <string name="sign_in_network">Интернет байланышын текшерип, кайра аракет кылыңыз.</string>
     <string name="sign_in_rate_limit">Аракеттер өтө көп болду. Бир аз күтүп, кайра аракет кылыңыз.</string>
+    <string name="name_or_username">Аты-жөнү же логин</string>
 </resources>

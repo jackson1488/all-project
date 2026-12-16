@@ -19,11 +19,11 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
 COLLEGE_ZONE = ZoneInfo("Asia/Bishkek")
 LABELS = {
-    "ru": "Вход|Почта|Пароль|Войти|Выйти|Аккаунты|Группы|Студенты|Предметы|Назначения|Расписание|Журнал|Чаты|История|Сохранить|Добавить|Выбрать|Отправить|Присутствовал|Отсутствовал|Не отмечено|Имя|Роль|Активен|Действия|Студент|Преподаватель|Администратор|Переписку может просматривать администратор.|Кабинет|Начало|Окончание|Удалить|Удалить запись и связанные данные?|Логин",
-    "ky": "Кирүү|Почта|Сырсөз|Кирүү|Чыгуу|Аккаунттар|Топтор|Студенттер|Сабактар|Дайындоолор|Жүгүртмө|Журнал|Каттар|Тарых|Сактоо|Кошуу|Тандоо|Жөнөтүү|Катышты|Катышкан жок|Белгиленген жок|Аты|Ролу|Активдүү|Аракеттер|Студент|Окутуучу|Администратор|Каттарды администратор көрө алат.|Кабинет|Башталышы|Аякташы|Өчүрүү|Жазуу жана байланышкан маалыматтар өчүрүлсүнбү?|Логин",
-    "en": "Sign in|Email|Password|Sign in|Sign out|Accounts|Groups|Students|Subjects|Assignments|Timetable|Gradebook|Chats|History|Save|Add|Choose|Send|Present|Absent|Unmarked|Name|Role|Active|Actions|Student|Teacher|Administrator|The administrator can read conversations.|Room|Starts|Ends|Delete|Delete this record and related data?|Username",
+    "ru": "Вход|Почта|Пароль|Войти|Выйти|Аккаунты|Группы|Студенты|Предметы|Назначения|Расписание|Журнал|Чаты|История|Сохранить|Добавить|Выбрать|Отправить|Присутствовал|Отсутствовал|Не отмечено|Имя|Роль|Активен|Действия|Студент|Преподаватель|Администратор|Переписку может просматривать администратор.|Кабинет|Начало|Окончание|Удалить|Удалить запись и связанные данные?|Логин|Код группы",
+    "ky": "Кирүү|Почта|Сырсөз|Кирүү|Чыгуу|Аккаунттар|Топтор|Студенттер|Сабактар|Дайындоолор|Жүгүртмө|Журнал|Каттар|Тарых|Сактоо|Кошуу|Тандоо|Жөнөтүү|Катышты|Катышкан жок|Белгиленген жок|Аты|Ролу|Активдүү|Аракеттер|Студент|Окутуучу|Администратор|Каттарды администратор көрө алат.|Кабинет|Башталышы|Аякташы|Өчүрүү|Жазуу жана байланышкан маалыматтар өчүрүлсүнбү?|Логин|Топ коду",
+    "en": "Sign in|Email|Password|Sign in|Sign out|Accounts|Groups|Students|Subjects|Assignments|Timetable|Gradebook|Chats|History|Save|Add|Choose|Send|Present|Absent|Unmarked|Name|Role|Active|Actions|Student|Teacher|Administrator|The administrator can read conversations.|Room|Starts|Ends|Delete|Delete this record and related data?|Username|Group code",
 }
-KEYS = "login email password sign_in sign_out accounts groups students subjects assignments lessons marks chats audit save add choose send present absent unmarked name role active actions student teacher admin notice room starts ends delete confirm_delete username".split()
+KEYS = "login email password sign_in sign_out accounts groups students subjects assignments lessons marks chats audit save add choose send present absent unmarked name role active actions student teacher admin notice room starts ends delete confirm_delete username group_code".split()
 NAV = ("accounts", "groups", "students", "subjects", "assignments", "lessons", "marks", "chats", "audit")
 
 
@@ -168,11 +168,11 @@ def show(req: Request, page: str, item: str = "", offset: int = 0):
                 context["groups"] = rows(session, "groups", order="code")
                 context["subjects"] = rows(session, "subjects", order="code")
                 context["teachers"] = rows(session, "profiles", role="eq.teacher", active="eq.true", order="name")
-                context["records"] = rows(session, "assignments", select="*,groups(code),subjects(code),profiles(name)",
+                context["records"] = rows(session, "assignments", select="*,groups(code,title),subjects(code),profiles(name)",
                                           offset=context["offset"], order="group_id,subject_id")
             else:
-                context["assignments"] = rows(session, "assignments", limit=1000, select="*,groups(code),subjects(code),profiles(name)")
-                context["lessons"] = rows(session, "lessons", select="*,groups(code),assignments(subjects(code))",
+                context["assignments"] = rows(session, "assignments", limit=1000, select="*,groups(code,title),subjects(code),profiles(name)")
+                context["lessons"] = rows(session, "lessons", select="*,groups(code,title),assignments(subjects(code))",
                                           order="starts_at.desc", offset=context["offset"])
                 for lesson in context["lessons"]:
                     format_time = lambda value: datetime.fromisoformat(value).astimezone(COLLEGE_ZONE)
@@ -261,6 +261,11 @@ def change(req, page, form):
             else:
                 if page == "groups":
                     data = {"code": field(form, "code", 40)}
+                    if "title" in form:
+                        title = str(form["title"]).strip()
+                        if len(title) > 80:
+                            raise ValueError("Group title must fit in 80 characters")
+                        data["title"] = title or None
                 elif page == "students":
                     data = {"name": field(form, "name")}
                     if not item:

@@ -14,7 +14,8 @@ class ApiError(Exception):
         self.status = status
 
 
-def request(path: str, *, method="GET", token=None, privileged=False, params=None, data=None, prefer=None):
+def request(path: str, *, method="GET", token=None, privileged=False, params=None, data=None, prefer=None,
+            client=None):
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     key_name = "SUPABASE_SECRET_KEY" if privileged else "SUPABASE_PUBLISHABLE_KEY"
     key = os.getenv(key_name, "")
@@ -26,7 +27,8 @@ def request(path: str, *, method="GET", token=None, privileged=False, params=Non
     if prefer:
         headers["Prefer"] = prefer
     try:
-        response = httpx.request(method, url + path, headers=headers, params=params, json=data, timeout=18)
+        transport = client.request if client is not None else httpx.request
+        response = transport(method, url + path, headers=headers, params=params, json=data, timeout=18)
     except httpx.RequestError as exc:
         raise ApiError(503, "Supabase is unavailable") from exc
     if response.is_error:
@@ -46,16 +48,16 @@ def account_email(login: str) -> str:
     return f"{username}@diary.example"
 
 
-def create_account(email: str, password: str, name: str, role: str) -> str:
+def create_account(email: str, password: str, name: str, role: str, *, client=None) -> str:
     user = request("/auth/v1/admin/users", method="POST", privileged=True, data={
         "email": email, "password": password, "email_confirm": True,
-    })
+    }, client=client)
     user_id = user["id"]
     try:
         request("/rest/v1/profiles", method="POST", privileged=True, data={
             "id": user_id, "name": name, "role": role,
-        })
+        }, client=client)
     except ApiError:
-        request(f"/auth/v1/admin/users/{user_id}", method="DELETE", privileged=True)
+        request(f"/auth/v1/admin/users/{user_id}", method="DELETE", privileged=True, client=client)
         raise
     return user_id

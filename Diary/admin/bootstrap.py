@@ -1,7 +1,11 @@
 import argparse
 from getpass import getpass
 
+from .provision_students import known_users, name_login
 from .supabase import ApiError, account_email, create_account, request
+
+DEMO_STUDENT_NAME = "Айбек Асанов"
+DEMO_STUDENT_LOGIN = name_login(DEMO_STUDENT_NAME)
 
 TEACHERS = (
     "Айгүл Асанова", "Канат Темиров", "Айнура Бекова", "Азамат Токтогулов",
@@ -35,9 +39,8 @@ def ensure_account(email, password, name, role):
 
 
 def configure_shared_demo():
-    targets = (("teacher01", "teacher"), ("student01", "student"))
-    users = request("/auth/v1/admin/users", privileged=True, params={"page": 1, "per_page": 1000})["users"]
-    by_email = {user["email"]: user["id"] for user in users}
+    targets = (("teacher01", "teacher"), (DEMO_STUDENT_LOGIN, "student"))
+    by_email = known_users(lambda path, **kwargs: request(path, privileged=True, **kwargs))
     for login, role in targets:
         email = account_email(login)
         user_id = by_email.get(email)
@@ -45,11 +48,10 @@ def configure_shared_demo():
                            params={"id": f"eq.{user_id}", "select": "role,active"}) if user_id else []
         if profiles != [{"role": role, "active": True}]:
             raise RuntimeError(f"Active {role} demo account {login} is required")
-    for login, _ in targets:
-        user_id = by_email[account_email(login)]
-        request(f"/auth/v1/admin/users/{user_id}", method="PUT", privileged=True,
-                data={"password": "DiaryDemo-demo"})
-        print(f"Shared demo sign-in configured for {login}")
+    user_id = by_email[account_email("teacher01")]
+    request(f"/auth/v1/admin/users/{user_id}", method="PUT", privileged=True,
+            data={"password": "DiaryDemo-demo"})
+    print(f"Shared demo teacher configured. Shared demo student: {DEMO_STUDENT_LOGIN}")
 
 
 def main():
@@ -71,7 +73,7 @@ def main():
     else:
         for number, name in enumerate(TEACHERS, 1):
             ensure_account(account_email(f"teacher{number:02}"), password, name, "teacher")
-        ensure_account(account_email("student01"), password, "Айбек Асанов", "student")
+        ensure_account(account_email(DEMO_STUDENT_LOGIN), DEMO_STUDENT_LOGIN, DEMO_STUDENT_NAME, "student")
 
 
 if __name__ == "__main__":

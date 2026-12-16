@@ -65,4 +65,5 @@
     <string name="login_error">Проверьте логин и пароль</string>
     <string name="sign_in_network">Проверьте подключение к интернету и повторите попытку.</string>
     <string name="sign_in_rate_limit">Слишком много попыток. Подождите немного и попробуйте снова.</string>
+    <string name="name_or_username">Имя и фамилия или логин</string>
 </resources>

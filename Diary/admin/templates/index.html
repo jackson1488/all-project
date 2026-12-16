@@ -12,9 +12,10 @@
 {% macro field(name, label, value='', type='text', required=true) %}
   <label>{{ label }}<input name="{{ name }}" type="{{ type }}" value="{{ value if value is not none else '' }}" {% if required %}required{% endif %}></label>
 {% endmacro %}
+{% macro group_title(group) %}{{ group.title or group.code }}{% endmacro %}
 {% macro groups_picker(name, selected='') %}
   <select name="{{ name }}" required><option value="">{{ t.choose }}</option>
-  {% for group in groups %}<option value="{{ group.id }}" {% if selected == group.id %}selected{% endif %}>{{ group.code }}</option>{% endfor %}</select>
+  {% for group in groups %}<option value="{{ group.id }}" {% if selected == group.id %}selected{% endif %}>{{ group_title(group) }}</option>{% endfor %}</select>
 {% endmacro %}
 {% macro actions(allow_delete=true) %}
   <button>{{ t.save }}</button>
@@ -54,10 +55,10 @@
         </form>
       {% endfor %}
     {% elif page == 'groups' %}
-      <form class="panel row" method="post">{{ csrf() }}{{ field('code',t.groups) }}<button>{{ t.add }}</button></form>
+      <form class="panel row" method="post">{{ csrf() }}{{ field('code',t.group_code) }}{{ field('title',t.name,required=false) }}<button>{{ t.add }}</button></form>
       {% for group in records %}
         <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ group.id }}">
-          {{ field('code',t.groups,group.code) }}<a href="/students?item={{ group.id }}">{{ t.students }}</a>{{ actions() }}
+          {{ field('code',t.group_code,group.code) }}{{ field('title',t.name,group.title,required=false) }}<a href="/students?item={{ group.id }}">{{ t.students }}</a>{{ actions() }}
         </form>
       {% endfor %}
     {% elif page == 'students' %}
@@ -86,7 +87,7 @@
       </form>
       {% for record in records %}
         <form class="entry row" method="post">{{ csrf() }}<input name="id" type="hidden" value="{{ record.id }}">
-          <span>{{ record.groups.code }} · {{ record.subjects.code }}</span>
+          <span>{{ group_title(record.groups) }} · {{ record.subjects.code }}</span>
           <input type="hidden" name="group_id" value="{{ record.group_id }}"><input type="hidden" name="subject_id" value="{{ record.subject_id }}">
           <select name="teacher_id" required aria-label="{{ t.teacher }}">{% for teacher in teachers %}<option value="{{ teacher.id }}" {% if record.teacher_id == teacher.id %}selected{% endif %}>{{ teacher.name }}</option>{% endfor %}</select>
           {{ actions() }}
@@ -95,7 +96,7 @@
     {% elif page in ['lessons','marks'] %}
       {% macro assignment_picker(selected='') %}
         <select name="assignment_id" required aria-label="{{ t.assignments }}">{% for a in assignments %}
-          <option value="{{ a.id }}" {% if a.id == selected %}selected{% endif %}>{{ a.groups.code }} · {{ a.subjects.code }} · {{ a.profiles.name }}</option>
+          <option value="{{ a.id }}" {% if a.id == selected %}selected{% endif %}>{{ group_title(a.groups) }} · {{ a.subjects.code }} · {{ a.profiles.name }}</option>
         {% endfor %}</select>
       {% endmacro %}
       {% if page == 'lessons' %}
@@ -111,7 +112,7 @@
       {% else %}
         <form class="panel row" method="get">
           <select name="item" required aria-label="{{ t.lessons }}">
-            {% for lesson in lessons %}<option value="{{ lesson.id }}" {% if item == lesson.id %}selected{% endif %}>{{ lesson.local_start|replace('T',' ') }} · {{ lesson.groups.code }} · {{ lesson.assignments.subjects.code }}</option>{% endfor %}
+            {% for lesson in lessons %}<option value="{{ lesson.id }}" {% if item == lesson.id %}selected{% endif %}>{{ lesson.local_start|replace('T',' ') }} · {{ group_title(lesson.groups) }} · {{ lesson.assignments.subjects.code }}</option>{% endfor %}
           </select><button>{{ t.choose }}</button>
         </form>
         {% if item %}{% for student in records %}

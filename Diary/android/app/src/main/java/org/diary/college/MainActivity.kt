@@ -22,25 +22,35 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.chrisbanes.haze.HazeDefaults
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import java.time.Instant
 
 class MainActivity : AppCompatActivity() {
@@ -137,6 +147,17 @@ private fun DiaryApp(model: DiaryModel, onAppearance: (Boolean) -> Unit) {
     }
 }
 
+internal val LocalDiaryTopInset = compositionLocalOf { 0.dp }
+
+@Composable
+internal fun Modifier.matteDiaryHeader(haze: HazeState): Modifier {
+    val surface = MaterialTheme.colorScheme.background
+    return hazeEffect(haze, style = HazeDefaults.style(backgroundColor = surface, blurRadius = 24.dp)) {
+        progressive = HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f,
+            preferPerformance = true)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
@@ -145,6 +166,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
     val route = entry?.destination?.route ?: "home"
     val tabs = if (model.teacher) listOf(Home, Schedule, Journal, Reports, Chats)
         else listOf(Home, Schedule, Journal, Chats)
+    val showTabs = tabs.any { it.route == route }
     val title = tabs.find { it.route == route }?.label ?: when {
         route == "settings" -> R.string.settings
         route.startsWith("group/") -> R.string.students
@@ -152,26 +174,22 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
         route.startsWith("lesson/") -> R.string.journal
         else -> R.string.chats
     }
+    val haze = remember { HazeState() }
+    val pullState = rememberPullToRefreshState()
+    val density = LocalDensity.current
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
+    var offlineHeight by remember { mutableIntStateOf(0) }
+    val contentTop = top + if (model.online) 0.dp else with(density) { offlineHeight.toDp() }
+
+    LifecycleStartEffect(model) {
+        val job = model.watchJournal()
+        onStopOrDispose { job.cancel() }
+    }
+
     Scaffold(
-        topBar = {
-            TopAppBar(title = { Text(stringResource(title), fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    if (route != "home") IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = model::refresh, enabled = !model.busy) {
-                        Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
-                    }
-                    if (route != "settings") IconButton(onClick = { nav.navigate("settings") }) {
-                        Icon(Icons.Default.Settings, stringResource(R.string.settings))
-                    }
-                }
-            )
-        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (tabs.any { it.route == route }) NavigationBar {
+            if (showTabs) NavigationBar {
                 tabs.forEach { tab ->
                     NavigationBarItem(selected = route == tab.route, onClick = {
                         if (route != tab.route) nav.navigate(tab.route) {
@@ -186,44 +204,84 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
         },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (!model.online) {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text(stringResource(R.string.offline))
-                        if (model.savedAt != 0L) Text(stringResource(R.string.last_sync,
-                            displayTime(Instant.ofEpochMilli(model.savedAt).toString())),
-                            style = MaterialTheme.typography.bodySmall)
+        val bottomInsets = if (showTabs) Modifier else Modifier.navigationBarsPadding()
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(bottomInsets)) {
+            CompositionLocalProvider(LocalDiaryTopInset provides contentTop) {
+                PullToRefreshBox(
+                    isRefreshing = model.pullingToRefresh,
+                    onRefresh = {
+                        model.refresh(showIndicator = true)
+                        if (route == "chats") model.loadContacts()
+                        if (route.startsWith("chat/")) entry?.arguments?.getString("id")?.let(model::refreshChat)
+                    },
+                    state = pullState,
+                    modifier = Modifier.fillMaxSize().hazeSource(haze),
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullState,
+                            isRefreshing = model.pullingToRefresh,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = contentTop)
+                        )
+                    }
+                ) {
+                    NavHost(nav, "home", Modifier.fillMaxSize(), enterTransition = { fadeIn() },
+                        exitTransition = { fadeOut() }, popEnterTransition = { fadeIn() }, popExitTransition = { fadeOut() }) {
+                        composable("home") { Dashboard(model) { nav.navigate("lesson/$it") } }
+                        composable("schedule") { ScheduleScreen(model) { nav.navigate("lesson/$it") } }
+                        composable("journal") {
+                            if (model.teacher) GroupsScreen(model) { nav.navigate("group/$it") }
+                            else MarksOverview(model, model.tables["students"]?.firstOrNull()?.id().orEmpty())
+                        }
+                        composable("group/{id}") { screen ->
+                            StudentsScreen(model, screen.arguments?.getString("id").orEmpty()) { nav.navigate("student/$it") }
+                        }
+                        composable("student/{id}") {
+                            MarksOverview(model, it.arguments?.getString("id").orEmpty())
+                        }
+                        composable("lesson/{id}") {
+                            LessonRegister(model, it.arguments?.getString("id").orEmpty())
+                        }
+                        composable("reports") { ReportsScreen(model) }
+                        composable("chats") {
+                            ContactsScreen(model) { id, contact -> nav.navigate("chat/$id/$contact") }
+                        }
+                        composable("chat/{id}/{contact}") {
+                            ConversationScreen(model, it.arguments?.getString("id").orEmpty(),
+                                it.arguments?.getString("contact").orEmpty())
+                        }
+                        composable("settings") { SettingsScreen(model) }
                     }
                 }
             }
-            NavHost(nav, "home", Modifier.weight(1f), enterTransition = { fadeIn() },
-                exitTransition = { fadeOut() }, popEnterTransition = { fadeIn() }, popExitTransition = { fadeOut() }) {
-                composable("home") { Dashboard(model) { nav.navigate("lesson/$it") } }
-                composable("schedule") { ScheduleScreen(model) { nav.navigate("lesson/$it") } }
-                composable("journal") {
-                    if (model.teacher) GroupsScreen(model) { nav.navigate("group/$it") }
-                    else MarksOverview(model, model.tables["students"]?.firstOrNull()?.id().orEmpty())
+            Column(Modifier.align(Alignment.TopCenter)) {
+                TopAppBar(
+                    title = { Text(stringResource(title), fontWeight = FontWeight.SemiBold) },
+                    modifier = Modifier.matteDiaryHeader(haze),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    navigationIcon = {
+                        if (route != "home") IconButton(onClick = { nav.popBackStack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                        }
+                    },
+                    actions = {
+                        if (route != "settings") IconButton(onClick = { nav.navigate("settings") }) {
+                            Icon(Icons.Default.Settings, stringResource(R.string.settings))
+                        }
+                    }
+                )
+                if (!model.online) {
+                    Surface(
+                        Modifier.onSizeChanged { offlineHeight = it.height },
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(stringResource(R.string.offline))
+                            if (model.savedAt != 0L) Text(stringResource(R.string.last_sync,
+                                displayTime(Instant.ofEpochMilli(model.savedAt).toString())),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
-                composable("group/{id}") { screen ->
-                    StudentsScreen(model, screen.arguments?.getString("id").orEmpty()) { nav.navigate("student/$it") }
-                }
-                composable("student/{id}") {
-                    MarksOverview(model, it.arguments?.getString("id").orEmpty())
-                }
-                composable("lesson/{id}") {
-                    LessonRegister(model, it.arguments?.getString("id").orEmpty())
-                }
-                composable("reports") { ReportsScreen(model) }
-                composable("chats") {
-                    ContactsScreen(model) { id, contact -> nav.navigate("chat/$id/$contact") }
-                }
-                composable("chat/{id}/{contact}") {
-                    ConversationScreen(model, it.arguments?.getString("id").orEmpty(),
-                        it.arguments?.getString("contact").orEmpty())
-                }
-                composable("settings") { SettingsScreen(model) }
             }
         }
     }
@@ -231,7 +289,8 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
 
 @Composable
 private fun SettingsScreen(model: DiaryModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(start = 20.dp, end = 20.dp, bottom = 20.dp, top = LocalDiaryTopInset.current + 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionTitle(stringResource(R.string.theme))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

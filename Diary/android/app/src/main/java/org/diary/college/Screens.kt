@@ -51,7 +51,8 @@ private fun DiaryModel.rows(table: String) = tables[table].orEmpty()
 private fun DiaryModel.row(table: String, id: String) = rows(table).firstOrNull { it.id() == id }
 private fun DiaryModel.assignment(lesson: JSONObject) = row("assignments", lesson.text("assignment_id"))
 private fun DiaryModel.timetable() = rows("lessons").filter { !teacher || assignment(it)?.text("teacher_id") == userId }
-private fun DiaryModel.group(id: String) = row("groups", id)?.text("code").orEmpty()
+private fun JSONObject.groupTitle() = text("title").ifBlank { text("code") }
+private fun DiaryModel.group(id: String) = row("groups", id)?.groupTitle().orEmpty()
 
 @Composable
 private fun DiaryModel.subject(assignment: JSONObject?): String {
@@ -85,7 +86,8 @@ private fun CardRow(title: String, detail: String = "", click: (() -> Unit)? = n
 
 @Composable
 private fun Feed(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp,
+        top = LocalDiaryTopInset.current + 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 
@@ -137,7 +139,7 @@ fun ScheduleScreen(model: DiaryModel, open: (String) -> Unit) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Picker(stringResource(R.string.group), selected,
-                    listOf("" to stringResource(R.string.all)) + model.rows("groups").map { it.id() to it.text("code") },
+                    listOf("" to stringResource(R.string.all)) + model.rows("groups").map { it.id() to it.groupTitle() },
                     { selected = it }, Modifier.weight(1f))
                 if (model.teacher && own.isNotEmpty()) IconButton(onClick = { adding = true }, enabled = model.online) {
                     Icon(Icons.Default.Add, stringResource(R.string.add))
@@ -195,7 +197,7 @@ fun GroupsScreen(model: DiaryModel, open: (String) -> Unit) {
         item { HeaderAction(stringResource(R.string.groups), model.online) { adding = true } }
         if (groups.isEmpty()) item { Empty() }
         items(groups, key = { it.id() }) { group ->
-            CardRow(group.text("code"), click = { open(group.id()) }) {
+            CardRow(group.groupTitle(), click = { open(group.id()) }) {
                 if (model.online && group.text("owner_id") == model.userId) {
                     IconButton(onClick = { removing = group }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
@@ -417,7 +419,7 @@ fun ReportsScreen(model: DiaryModel) {
     Feed {
         item {
             Picker(stringResource(R.string.group), group,
-                listOf("" to all) + model.rows("groups").map { it.id() to it.text("code") }, { group = it })
+                listOf("" to all) + model.rows("groups").map { it.id() to it.groupTitle() }, { group = it })
             Picker(stringResource(R.string.subjects), subject, listOf("" to all) + subjects, { subject = it })
         }
         item {
@@ -467,7 +469,8 @@ fun ConversationScreen(model: DiaryModel, conversation: String, contact: String)
     LaunchedEffect(model.messages.size) {
         if (model.messages.isNotEmpty()) list.scrollToItem(model.messages.lastIndex)
     }
-    Column(Modifier.fillMaxSize().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().imePadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp,
+        top = LocalDiaryTopInset.current + 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val participant = model.contacts.firstOrNull { it.id() == contact }?.text("name").orEmpty()
         if (participant.isNotBlank()) SectionTitle(participant)
         Text(stringResource(R.string.chat_notice), style = MaterialTheme.typography.bodySmall)

@@ -20,15 +20,22 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -127,14 +134,30 @@ private class SessionStore(context: Context) {
     fun clear() = preferences.edit().remove("record").apply()
 }
 
-enum class SignInRole(val value: String, val demoLogin: String) {
-    Teacher("teacher", "teacher01"), Student("student", "student01")
+enum class SignInRole(val value: String, val demoLogin: String, val demoPassword: String) {
+    Teacher("teacher", "teacher01", "DiaryDemo-demo"),
+    Student("student", "aibek.asanov", "aibek.asanov")
 }
 
 private val loginFormat = Regex("[a-z0-9][a-z0-9_-]*(?:[.][a-z0-9][a-z0-9_-]*)*")
+private val nameSeparators = Regex("[.\\s]+")
+private val nameTransliteration = "абвгдеёжзийклмнңоөпрстуүфхцчшщъыьэюя".zip(
+    listOf("a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "i", "k", "l", "m", "n", "ng",
+        "o", "o", "p", "r", "s", "t", "u", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "",
+        "e", "yu", "ya")
+).toMap()
 
-fun normalizedLogin(input: String): String? = input.trim().lowercase(Locale.ROOT)
-    .takeIf { it.length in 2..64 && loginFormat.matches(it) }
+internal fun acceptsStudentName(role: SignInRole) = BuildConfig.ENABLE_DEMO_ALIAS && role == SignInRole.Student
+
+fun normalizedLogin(input: String, role: SignInRole): String? {
+    val lower = input.trim().lowercase(Locale.ROOT)
+    val candidate = if (acceptsStudentName(role)) {
+        lower.split(nameSeparators).joinToString(".") { word ->
+            word.map { letter -> nameTransliteration[letter] ?: letter.toString() }.joinToString("")
+        }
+    } else lower
+    return candidate.takeIf { it.length in 2..64 && loginFormat.matches(it) }
+}
 
 private class NetworkError(val status: Int) : IOException()
 private class RoleMismatch : IOException()
@@ -164,27 +187,74 @@ private class DiaryApi {
     }
 
     fun subscribe(active: Session, conversation: String, onUpdate: () -> Unit): WebSocket {
-        val topic = "realtime:diary:$conversation"
+        val changes = obj("event" to "INSERT", "schema" to "public", "table" to "messages",
+            "filter" to "conversation_id=eq.$conversation")
+        return openSocket(active, "realtime:diary:$conversation", changes, onUpdate)
+    }
+
+    fun journalChanges(active: Session) = callbackFlow {
+        val changes = obj("event" to "UPDATE", "schema" to "public", "table" to "diary_sync")
+        val socket = openSocket(active, "realtime:diary:journal", changes, { trySend(Unit) }) { close(it) }
+        val heartbeatJob = launch {
+            var reference = 2
+            while (isActive) {
+                delay(20_000)
+                if (!socket.send(heartbeat(reference++))) {
+                    close(IOException("Realtime connection closed"))
+                    break
+                }
+            }
+        }
+        awaitClose {
+            heartbeatJob.cancel()
+            socket.close(1000, null)
+        }
+    }.conflate()
+
+    private fun openSocket(
+        active: Session,
+        topic: String,
+        changes: JSONObject,
+        onUpdate: () -> Unit,
+        onClosed: (IOException?) -> Unit = {}
+    ): WebSocket {
         val url = (BuildConfig.SUPABASE_URL.trimEnd('/') + "/realtime/v1/websocket").toHttpUrl()
             .newBuilder().addQueryParameter("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
             .addQueryParameter("vsn", "1.0.0").build()
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val changes = obj("event" to "INSERT", "schema" to "public", "table" to "messages",
-                    "filter" to "conversation_id=eq.$conversation")
                 webSocket.send(obj("topic" to topic, "event" to "phx_join", "ref" to "1",
                     "payload" to obj("config" to obj("postgres_changes" to JSONArray().put(changes)),
                         "access_token" to active.access)).toString())
-                onUpdate()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (runCatching { JSONObject(text).text("event") }.getOrNull() == "postgres_changes") onUpdate()
+                val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                when (message.text("event")) {
+                    "postgres_changes" -> onUpdate()
+                    "phx_reply" -> if (message.text("ref") == "1") {
+                        if (message.optJSONObject("payload")?.text("status") == "ok") onUpdate()
+                        else onClosed(IOException("Realtime subscription rejected"))
+                    }
+                    "phx_error" -> onClosed(IOException("Realtime channel failed"))
+                    "phx_close" -> onClosed(null)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                onClosed(IOException("Realtime socket failed", t))
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                onClosed(null)
             }
         }
         return socketHttp.newWebSocket(Request.Builder().url(url).build(), listener)
     }
 }
+
+private fun heartbeat(reference: Int) =
+    obj("topic" to "phoenix", "event" to "heartbeat", "payload" to obj(), "ref" to reference.toString()).toString()
 
 class DiaryModel(application: Application) : AndroidViewModel(application) {
     private val api = DiaryApi()
@@ -204,6 +274,8 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
     var tables by mutableStateOf(mapOf<String, List<JSONObject>>())
         private set
     var busy by mutableStateOf(false)
+        private set
+    var pullingToRefresh by mutableStateOf(false)
         private set
     var signInError by mutableStateOf<Int?>(null)
         private set
@@ -243,14 +315,18 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
 
     fun login(login: String, password: String, role: SignInRole) {
         if (busy) return
-        val username = normalizedLogin(login) ?: return
+        val username = normalizedLogin(login, role) ?: return
         val demoAlias = BuildConfig.ENABLE_DEMO_ALIAS && username in setOf("demo", "teacher", "student")
         if (demoAlias && (password != username || username != "demo" && username != role.value)) {
             signInError = R.string.login_error
             return
         }
         val account = if (demoAlias) role.demoLogin else username
-        val accountPassword = if (demoAlias) "DiaryDemo-demo" else password
+        val accountPassword = when {
+            demoAlias -> role.demoPassword
+            acceptsStudentName(role) && '.' in username && normalizedLogin(password, role) == username -> username
+            else -> password
+        }
         signInError = null
         loadJob = viewModelScope.launch {
             busy = true
@@ -335,12 +411,19 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         if (p?.optBoolean("active") != true || p.text("role") !in listOf("teacher", "student")) throw NetworkError(403)
         if (expectedRole != null && p.text("role") != expectedRole.value) throw RoleMismatch()
         val body = obj("profile" to p)
-        body.put("groups", allRows("groups", "*", "code,id"))
-        body.put("students", allRows("students", "*", "name,id"))
-        body.put("subjects", allRows("subjects", "*", "code,id"))
-        body.put("assignments", allRows("assignments", "*,profiles(name)"))
-        body.put("lessons", allRows("lessons", "*", "starts_at,id"))
-        body.put("marks", allRows("marks", "*", "lesson_id,student_id"))
+        coroutineScope {
+            val data = listOf(
+                Triple("groups", "*", "code,id"),
+                Triple("students", "*", "name,id"),
+                Triple("subjects", "*", "code,id"),
+                Triple("assignments", "*,profiles(name)", "id"),
+                Triple("lessons", "*", "starts_at,id"),
+                Triple("marks", "*", "lesson_id,student_id")
+            ).associate { (table, select, order) ->
+                table to async { allRows(table, select, order) }
+            }
+            data.forEach { (table, request) -> body.put(table, request.await()) }
+        }
         if (session?.userId != active.userId) return@withLock
         val compressed = ByteArrayOutputStream().also { bytes ->
             GZIPOutputStream(bytes).use { it.write(body.toString().encodeToByteArray()) }
@@ -360,11 +443,31 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         savedAt = snapshot.savedAt
     }
 
-    fun refresh() {
+    fun watchJournal() = viewModelScope.launch {
+        while (isActive && profile != null) {
+            try {
+                val active = currentSession()
+                val lifetime = (active.expiresAt - Instant.now().epochSecond - 25).coerceIn(5, 1200)
+                withTimeoutOrNull(lifetime * 1000) {
+                    api.journalChanges(active).collect {
+                        delay(450)
+                        while (busy && session?.userId == active.userId) delay(125)
+                        if (session?.userId == active.userId) refresh()
+                    }
+                }
+            } catch (_: IOException) {
+                if (!online && !busy) refresh()
+            }
+            delay(3500)
+        }
+    }
+
+    fun refresh(showIndicator: Boolean = false) {
         if (busy) return
         val active = session ?: return
         loadJob = viewModelScope.launch {
             busy = true
+            pullingToRefresh = showIndicator
             try {
                 if (profile == null) cache.read(active.userId)?.let(::applySnapshot)
                 load()
@@ -375,6 +478,7 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 busy = false
                 starting = false
+                pullingToRefresh = false
             }
         }
     }
@@ -408,7 +512,15 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
 
     fun loadContacts() = viewModelScope.launch {
         try {
-            contacts = JSONArray(api.call("/rest/v1/rpc/chat_contacts", "POST", currentSession().access)).objects()
+            val records = mutableListOf<JSONObject>()
+            val pageSize = 500
+            do {
+                val page = JSONArray(api.call("/rest/v1/rpc/chat_contacts", "POST", currentSession().access,
+                    parameters = mapOf("order" to "name,id", "limit" to pageSize.toString(),
+                        "offset" to records.size.toString()))).objects()
+                records.addAll(page)
+            } while (page.size == pageSize)
+            contacts = records
         } catch (_: IOException) {
             notices.tryEmit(R.string.error)
         }
@@ -438,6 +550,10 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshChat(conversation: String) {
+        viewModelScope.launch { fetchMessages(conversation, chatVersion.get()) }
+    }
+
     fun watchChat(conversation: String): List<Job> {
         val version = chatVersion.incrementAndGet()
         messages = emptyList()
@@ -452,8 +568,7 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
                         ws = active?.let { api.subscribe(it, conversation) { updates.tryEmit(Unit) } }
                     }
                     fetchMessages(conversation, version)
-                    ws?.send(obj("topic" to "phoenix", "event" to "heartbeat", "payload" to obj(),
-                        "ref" to (cycles + 2).toString()).toString())
+                    ws?.send(heartbeat(cycles + 2))
                     cycles++
                     delay(10_000)
                 }

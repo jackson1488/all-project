@@ -1,0 +1,13 @@
+[Unit]
+Description=My Fedora outbound SSH tunnel
+After=myfedora-guard.socket
+Requires=myfedora-guard.socket
+
+[Service]
+EnvironmentFile=%h/.config/my-fedora-relay/vps.env
+ExecStart=/usr/bin/ssh -F /dev/null -N -T -o BatchMode=yes -o IdentitiesOnly=yes -o ForwardAgent=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile=%h/.config/my-fedora-relay/known_hosts -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i %h/.config/my-fedora-relay/tunnel_key -R 127.0.0.1:48222:127.0.0.1:46222 myfedora-relay@${MY_FEDORA_VPS}
+Restart=on-failure
+RestartSec=8
+
+[Install]
+WantedBy=default.target

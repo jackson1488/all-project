@@ -1,0 +1,11 @@
+[Unit]
+Description=My Fedora loopback relay guard
+
+[Socket]
+ListenStream=127.0.0.1:46222
+Accept=yes
+MaxConnections=8
+MaxConnectionsPerSource=8
+
+[Install]
+WantedBy=sockets.target

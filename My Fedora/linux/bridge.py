@@ -521,6 +521,19 @@ def store(q):
 
 def dispatch(q):
     action = q['action']
+    if action=='relay_profile':
+        import ssl
+        config=HOME/'.config/my-fedora-relay'
+        try:
+            host=(config/'vps.env').read_text().strip().split('=',1)[1]
+            certificate=ssl.PEM_cert_to_DER_cert((config/'certificate.pem').read_text())
+            token=(config/'token').read_text().strip()
+        except (OSError,ValueError,IndexError):
+            raise RuntimeError('Туннель Фёдора ещё не настроен.')
+        return {'host':host,'port':22,'certificate':hashlib.sha256(certificate).hexdigest(),'token':token,
+                'vpsPin':(config/'vps-pin').read_text().strip(),
+                'vpsKey':(config/'mobile_relay').read_text(),
+                'consoleKey':(config/'mobile_console').read_text()}
     if action=='rustdesk_start':
         state=manage({'id':'RustDesk','action':'start'})
         if not state['active']:

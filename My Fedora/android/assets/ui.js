@@ -46,15 +46,16 @@ let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=fals
 const nameMap={home:'My Fedora',terminal:'Терминал',laptopCamera:'Камера Фёдора',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',fileview:'Просмотр',filemove:'Переместить',settings:'Настройки',threads:'История чатов'};
 function lockUI(){stopLaptopCamera();closeTerminal();iconCache.clear();iconChecked.clear();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
 let sshState='connecting';
+function connectedToFedora(){return sshState==='online'||sshState==='relayed'}
 const connectionLabels={
- connecting:'Подключаемся к Фёдору…',online:'Фёдор в сети',offline:'Фёдор недоступен. Повторяем автоматически.',
+ connecting:'Подключаемся к Фёдору…',online:'Фёдор в сети',relayed:'Фёдор в сети через VPS',offline:'Фёдор недоступен. Повторяем автоматически.',
  credentials:'Пароль SSH изменился или вход отклонён. Проверь настройки.',
  hostkey:'Отпечаток SSH изменился. Проверь его на Фёдоре.'
 };
 function paintConnection(){
  for(const label of document.querySelectorAll('[data-connection]')){
   label.textContent=connectionLabels[sshState]||connectionLabels.connecting;
-  label.classList.toggle('good',sshState==='online');
+  label.classList.toggle('good',connectedToFedora());
  }
 }
 function connectionBadge(parent){
@@ -73,7 +74,7 @@ function loggedIn(){
 }
 function connectionChanged(state){
  sshState=state;paintConnection();
- if(!unlocked||state!=='online')return;
+ if(!unlocked||!connectedToFedora())return;
  if((screen==='files'||screen==='apps')&&main.querySelector('.waiting-remote'))go(screen);
  if(screen==='terminal'&&terminalSession?.waiting)terminalSession.retry();
 }
@@ -116,6 +117,10 @@ async function settings(){
  el('h2',main,'Подключение');
  item(main,'Фёдор','SSH · порт 22','link');
  btn(main,'Изменить подключение',()=>request('configure'),'wide');
+ el('h2',main,'Доступ извне');
+ item(main,'Туннель через VPS',p.relay?'Настроен':'Доступен после включения из домашней сети','link');
+ if(p.relay)btn(main,'Отключить туннель',async()=>{await request('disableRelay');go('settings')},'wide');
+ else btn(main,'Включить туннель',async()=>{const result=await request('enableRelay');if(result.saved)go('settings')},'wide primary','link');
  el('h2',main,'Безопасность');
  item(main,'Биометрия',p.bio?'Включена':'Включи при настройке SSH','shield');
  if(p.bio)btn(main,'Отключить биометрию',()=>confirmAction('Отключить быстрый вход?','При следующем входе потребуется пароль My Fedora.',async()=>{await request('forgetBio');go('settings')}),'wide');
@@ -124,7 +129,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.5.1');
+ el('small',main,'My Fedora  ·  0.5.2');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -310,6 +315,7 @@ async function watch(key,current){
   const commandRow=el('div',main,'','row terminal-actions');
   btn(commandRow,'Терминал',()=>showTerminal(false),'primary','terminal');
   btn(commandRow,'OpenCode CLI',()=>showTerminal(true),'','code');
+  btn(main,'Переключиться на VPS',()=>showTerminal(false,true),'wide','desktop');
   el('h2',main,'Быстрый запуск');services=el('div',main,'','services');
   const remoteControls=el('div',main,'','row');
   const connect=btn(remoteControls,'RustDesk',async()=>{
@@ -579,11 +585,11 @@ function closeTerminal(){
  old.resize.disconnect();
  old.term.dispose();
 }
-function showTerminal(opencode){
- const current=reset('terminal',opencode?'OpenCode CLI':'Терминал');
+function showTerminal(opencode,vps=false){
+ const current=reset('terminal',vps?'VPS · Терминал':opencode?'OpenCode CLI':'Терминал');
  const area=el('div',main,'','terminal-area');
  const bar=el('div',area,'','terminal-toolbar');
- const status=el('span',bar,'Подключение к Фёдору…','terminal-status');
+ const status=el('span',bar,vps?'Подключение к VPS…':'Подключение к Фёдору…','terminal-status');
  btn(bar,'Клавиатура',()=>term.focus());
  const host=el('div',area,'','terminal-host');
  const keys=el('div',area,'','terminal-keys');
@@ -615,16 +621,16 @@ function showTerminal(opencode){
  term.onResize(({cols,rows})=>Phone.terminalResize(id,cols,rows));
  const resize=new ResizeObserver(()=>{if(terminalSession?.id===id)fit.fit()});
  resize.observe(host);
- terminalSession={id,term,resize,status,waiting:false,setReady(v){ready=v;started=started||v},
+ terminalSession={id,term,resize,status,vps,waiting:false,setReady(v){ready=v;started=started||v},
   retry(){
    if(current!==rev||terminalSession?.id!==id)return;
-   if(sshState!=='online'){
+   if(!vps&&!connectedToFedora()){
     status.textContent=connectionLabels[sshState]||connectionLabels.connecting;
     this.waiting=true;
     return;
    }
    this.waiting=false;fit.fit();
-   Phone.terminalOpen(id,term.cols,term.rows,opencode&&!started);
+   Phone.terminalOpen(id,term.cols,term.rows,opencode&&!started,vps);
   }
  };
  requestAnimationFrame(()=>terminalSession?.id===id&&terminalSession.retry());
@@ -638,12 +644,12 @@ function terminalOutput(id,base64){
 function terminalStatus(id,message){
  if(terminalSession?.id!==id)return;
  terminalSession.setReady(!message);
- terminalSession.status.textContent=message||'Фёдор · SSH';
+ terminalSession.status.textContent=message||(terminalSession.vps?'VPS · SSH':'Фёдор · SSH');
  if(message==='Ждём подключения к Фёдору'){
   terminalSession.waiting=true;
  }else if(message){
   const bar=terminalSession.status.parentElement;
-  if(!bar.querySelector('.terminal-retry'))btn(bar,'Новый сеанс',()=>showTerminal(false),'terminal-retry');
+  if(!bar.querySelector('.terminal-retry'))btn(bar,'Новый сеанс',()=>showTerminal(false,terminalSession?.vps),'terminal-retry');
  }
 }
 
@@ -660,7 +666,7 @@ function showLaptopCamera(current){
  image.alt='Изображение с камеры Фёдора';image.hidden=true;
  const controls=el('div',main,'','row');
  const start=record=>{
-  if(sshState!=='online'){status.textContent=connectionLabels[sshState]||connectionLabels.connecting;return}
+  if(!connectedToFedora()){status.textContent=connectionLabels[sshState]||connectionLabels.connecting;return}
   const id=++laptopSequence;
   laptopSession={id,image,status,record,started:false};
   status.textContent=record?'Запуск записи…':'Открываем камеру…';

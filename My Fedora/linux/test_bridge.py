@@ -46,7 +46,7 @@ class Test(unittest.TestCase):
         with patch.object(bridge,'running',return_value=set()):
             self.assertFalse(bridge.menu('home',{401:standalone})[0]['active'])
     def test_activate_opencode_desktop(self):
-        with patch.object(bridge,'apps') as apps,patch.object(bridge,'command') as run,patch.object(bridge,'snapshot',return_value={}),patch.object(bridge,'running',return_value=set()),patch.object(bridge.time,'sleep'):
+        with patch.object(bridge,'rustdesk_service_enabled',return_value=False),patch.object(bridge,'apps') as apps,patch.object(bridge,'command') as run,patch.object(bridge,'snapshot',return_value={}),patch.object(bridge,'running',return_value=set()),patch.object(bridge.time,'sleep'):
             apps.return_value.get.return_value.get_filename.return_value='/apps/opencode.desktop'
             run.return_value.returncode=0
             bridge.manage(dict(id='OpenCode',action='start'))

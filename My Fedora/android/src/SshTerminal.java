@@ -6,6 +6,7 @@ import com.jcraft.jsch.ChannelShell;
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.Session;
 import java.io.InputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
@@ -16,6 +17,8 @@ final class SshTerminal {
     private final ThreadPoolExecutor controls=new ThreadPoolExecutor(
         1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(128));
     private volatile Channel shell;
+    private volatile Session ownedSession;
+    private volatile boolean vpsTerminal;
     private volatile int terminalId;
     private volatile boolean destroyed;
     private volatile Semaphore outputSlots;
@@ -26,12 +29,22 @@ final class SshTerminal {
         try{controls.execute(operation);}catch(RejectedExecutionException ignored){}
     }
 
-    void open(int id,int columns,int rows,boolean opencode){
-        terminalId=id;
+    void open(int id,int columns,int rows,boolean opencode,boolean vps){
+        terminalId=id;vpsTerminal=vps;
         enqueue(()->{
             if(terminalId!=id||destroyed)return;
             closeShell();
             Session ssh=activity.ssh;
+            if(vps){
+                try{
+                    ssh=activity.openVpsConsole();
+                    if(terminalId!=id||destroyed){ssh.disconnect();return;}
+                    ownedSession=ssh;
+                }catch(Exception error){
+                    emit(id,"terminalStatus",error instanceof IOException?error.getMessage():"Не удалось подключиться к VPS");
+                    return;
+                }
+            }
             if(ssh==null||!ssh.isConnected()){
                 if(ssh!=null)activity.recoverConnection(ssh);
                 emit(id,"terminalStatus","Ждём подключения к Фёдору");
@@ -60,6 +73,7 @@ final class SshTerminal {
                 new Thread(()->stream(id,current,incoming,slots),"myfedora-ssh-terminal").start();
             }catch(Exception error){
                 if(channel!=null)channel.disconnect();
+                if(vps&&ssh!=null)ssh.disconnect();
                 emit(id,"terminalStatus","Не удалось открыть терминал");
             }
         });
@@ -120,14 +134,17 @@ final class SshTerminal {
         if(terminalId!=id)return;
         close();
     }
+    void closeFedora(){if(!vpsTerminal)close();}
     void close(){
-        terminalId=0;
+        terminalId=0;vpsTerminal=false;
         Channel current=shell;
         if(current!=null)current.disconnect();
+        Session vps=ownedSession;ownedSession=null;if(vps!=null)vps.disconnect();
     }
     private void closeShell(){
         Channel current=shell;shell=null;
         if(current!=null)current.disconnect();
+        Session vps=ownedSession;ownedSession=null;if(vps!=null)vps.disconnect();
     }
     void destroy(){
         destroyed=true;close();controls.shutdownNow();

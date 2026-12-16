@@ -1,0 +1,8 @@
+[Unit]
+Description=Authenticated My Fedora relay connection
+
+[Service]
+ExecStart=/usr/bin/python3 -B "%h/My Fedora/linux/relay/guard.py"
+StandardInput=socket
+StandardOutput=null
+NoNewPrivileges=yes

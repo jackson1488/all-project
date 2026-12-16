@@ -20,6 +20,27 @@ final class Vault {
         db.execSQL("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, host TEXT, user TEXT, pin TEXT, salt BLOB, sealed BLOB)");
         db.execSQL("CREATE TABLE IF NOT EXISTS secure_profile(id INTEGER PRIMARY KEY, config BLOB, salt BLOB, sealed BLOB, digits INTEGER)");
     }
+    void storeRelay(String pin,org.json.JSONObject profile)throws Exception{
+        byte[] value=profile.toString().getBytes(StandardCharsets.UTF_8);
+        try{
+            byte[] encrypted=box(true,device(true),value,pin.getBytes(StandardCharsets.UTF_8));
+            db.execSQL("CREATE TABLE IF NOT EXISTS relay (id INTEGER PRIMARY KEY, sealed BLOB)");
+            db.execSQL("INSERT OR REPLACE INTO relay VALUES (1,?)",new Object[]{encrypted});
+        }finally{Arrays.fill(value,(byte)0);}
+    }
+    org.json.JSONObject relay(String pin){
+        db.execSQL("CREATE TABLE IF NOT EXISTS relay (id INTEGER PRIMARY KEY, sealed BLOB)");
+        try(Cursor c=db.rawQuery("SELECT sealed FROM relay WHERE id=1",null)){
+            if(!c.moveToFirst())return null;
+            byte[] value=box(false,device(false),c.getBlob(0),pin.getBytes(StandardCharsets.UTF_8));
+            try{return new org.json.JSONObject(new String(value,StandardCharsets.UTF_8));}
+            finally{Arrays.fill(value,(byte)0);}
+        }catch(Exception e){return null;}
+    }
+    void removeRelay(){
+        db.execSQL("CREATE TABLE IF NOT EXISTS relay (id INTEGER PRIMARY KEY, sealed BLOB)");
+        db.execSQL("DELETE FROM relay WHERE id=1");
+    }
     private SecretKey device(boolean create)throws Exception{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
         if(store.containsAlias(ALIAS))return (SecretKey)store.getKey(ALIAS,null);

@@ -232,9 +232,15 @@ private class DiaryApi {
                 val message = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (message.text("event")) {
                     "postgres_changes" -> onUpdate()
-                    "phx_reply" -> if (message.text("ref") == "1") {
-                        if (message.optJSONObject("payload")?.text("status") == "ok") onUpdate()
-                        else onClosed(IOException("Realtime subscription rejected"))
+                    "phx_reply" -> if (message.text("ref") == "1" &&
+                        message.optJSONObject("payload")?.text("status") != "ok") {
+                        onClosed(IOException("Realtime subscription rejected"))
+                    }
+                    "system" -> {
+                        val payload = message.optJSONObject("payload")
+                        if (payload?.text("extension") == "postgres_changes" && payload.text("status") == "ok") {
+                            onUpdate()
+                        }
                     }
                     "phx_error" -> onClosed(IOException("Realtime channel failed"))
                     "phx_close" -> onClosed(null)

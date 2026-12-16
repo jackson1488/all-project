@@ -4,7 +4,7 @@ const app = document.querySelector("#app");
 const editor = document.querySelector("#editor");
 const notice = document.querySelector("#notice");
 const sections = { groups: "Группы", accounts: "Аккаунты", journal: "Журнал", timetable: "Расписание", chats: "Чаты" };
-const state = { page: "groups", group: "", q: "", order: "asc", role: "", subject: "", chat: "", chatType: "direct", sidebar: true };
+const state = { page: "groups", group: "", q: "", order: "asc", role: "student", rosterQuery: "", subject: "", chat: "", chatType: "direct", sidebar: true };
 const weekdays = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница"];
 const roleLabel = { admin: "Директор", teacher: "Преподаватель", student: "Студент" };
 const bishkek = "Asia/Bishkek";
@@ -15,11 +15,15 @@ const month = () => isoDate.format(new Date()).slice(0, 7);
 let director;
 let viewVersion = 0;
 let closeNotice;
+let revision;
+let checkingRevision = false;
 let groups = [];
 
 const e = (value = "") => String(value ?? "").replace(/[&<>"']/g, (char) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const groupName = (group) => group?.title || group?.code || "Группа";
+const groupTerms = (group) => [groupName(group), group.code, group.specialty].filter(Boolean).join(" ");
+const groupDetails = (group) => [group?.code, group?.specialty].filter(Boolean).join(" · ");
 const findGroup = () => groups.find((group) => group.id === state.group);
 const selected = (value, current) => value === current ? " selected" : "";
 const option = (value, label, current) => `<option value="${e(value)}"${selected(value, current)}>${e(label)}</option>`;
@@ -99,13 +103,17 @@ function groupFilter() {
     <select id="group" aria-label="Группа">${option("", "Выберите группу", state.group)}${groupOptions(state.group)}</select></label>`;
 }
 
-function search() {
-  return `<div class="toolbar"><input id="list-search" type="search" placeholder="Поиск" aria-label="Поиск" value="${e(state.q)}">
+function search(label) {
+  return `<div class="toolbar"><input id="list-search" type="search" placeholder="${label}" aria-label="${label}" value="${e(state.q)}">
     <select id="sort" aria-label="Сортировка">${option("asc", "По алфавиту", state.order)}${option("desc", "В обратном порядке", state.order)}</select></div>`;
 }
 
-function shown(value) {
-  return value.toLocaleLowerCase("ru").includes(state.q.toLocaleLowerCase("ru").trim()) ? "" : " hidden";
+function matches(value, query) {
+  return value.toLocaleLowerCase("ru").includes(query.toLocaleLowerCase("ru").trim());
+}
+
+function shown(value, query = state.q) {
+  return matches(value, query) ? "" : " hidden";
 }
 
 function ordered(list, title) {
@@ -122,7 +130,8 @@ async function navigate(page = state.page) {
     <div class="logo">D</div><strong>Diary</strong><button class="icon" data-collapse aria-label="Меню" aria-expanded="${state.sidebar}">☰</button></div>
     <nav>${Object.entries(sections).map(([key, label]) => `<button data-page="${key}" aria-label="${label}" title="${label}" aria-current="${key === page ? "page" : "false"}"><span aria-hidden="true">${({groups:"▦", accounts:"◉", journal:"⊞", timetable:"▣", chats:"▤"})[key]}</span>${label}</button>`).join("")}</nav>
     <button class="logout" data-logout>Выйти</button></aside>
-    <main class="main"><header class="top"><h1>${title}</h1><p>${e(director.name)}</p></header>
+    <main class="main"><header class="top"><h1>${title}</h1><div class="top-actions">
+      <p>${e(director.name)}</p>${button("Обновить", "data-retry")}</div></header>
     <section id="content" aria-busy="true"><p class="empty" role="status">Загрузка…</p></section></main></div>`;
   try {
     groups = await rows("groups", { order: "code,id" });
@@ -145,14 +154,14 @@ function filterGroup(event) {
   const query = event.currentTarget.value.toLocaleLowerCase("ru").trim();
   const select = document.querySelector("#group");
   select.innerHTML = option("", "Выберите группу", state.group) + groups
-    .filter((g) => g.id === state.group || `${g.code} ${groupName(g)}`.toLocaleLowerCase("ru").includes(query))
+    .filter((g) => g.id === state.group || groupTerms(g).toLocaleLowerCase("ru").includes(query))
     .map((g) => option(g.id, groupName(g), state.group)).join("");
 }
 
 function bindView(panel) {
   panel.querySelector("#group-filter")?.addEventListener("input", filterGroup);
   panel.querySelector("#group")?.addEventListener("change", (event) => {
-    Object.assign(state, { group: event.target.value, subject: "", chat: "" });
+    Object.assign(state, { group: event.target.value, rosterQuery: "", subject: "", chat: "" });
     navigate();
   });
   for (const id of ["sort", "role", "subject", "period", "chatType"]) {
@@ -160,6 +169,7 @@ function bindView(panel) {
       const value = event.target.value;
       state[id === "sort" ? "order" : id] = value;
       if (id === "chatType") state.chat = "";
+      if (id === "role") state.q = "";
       navigate();
     });
   }
@@ -169,6 +179,12 @@ function bindView(panel) {
       node.hidden = !node.dataset.search.toLocaleLowerCase("ru").includes(state.q.toLocaleLowerCase("ru").trim());
     });
   });
+  panel.querySelector("#student-search")?.addEventListener("input", (event) => {
+    state.rosterQuery = event.target.value;
+    for (const entry of panel.querySelectorAll("[data-roster]")) {
+      entry.hidden = !matches(entry.dataset.roster, state.rosterQuery);
+    }
+  });
   panel.querySelector("#publish")?.addEventListener("submit", previewSchedule);
   panel.querySelector("#message")?.addEventListener("submit", sendMessage);
 }
@@ -176,7 +192,9 @@ function bindView(panel) {
 async function groupsView() {
   const group = findGroup();
   const names = ordered(groups, groupName);
-  const index = `<div class="panel">${search()}${names.map((g) => `<div data-search="${e(groupName(g))}"${shown(groupName(g))}>${row(groupName(g), g.code, `data-group="${g.id}"`)}</div>`).join("") || empty("Групп пока нет")}</div>`;
+  const index = `<div class="panel">${search("Название, код или специальность")}${names.map((g) =>
+    `<div data-search="${e(groupTerms(g))}"${shown(groupTerms(g))}>${row(groupName(g), groupDetails(g),
+      `data-group="${g.id}"${g.id === state.group ? ' aria-current="true"' : ""}`)}</div>`).join("") || empty("Групп пока нет")}</div>`;
   if (!group) return button("Создать группу", "data-new-group") + index;
   const [students, assignments] = await Promise.all([
     rows("students", { group_id: `eq.${group.id}`, order: "name,id" }),
@@ -184,10 +202,16 @@ async function groupsView() {
   ]);
   const current = students.filter((s) => !s.enrollment_ended_at);
   const former = students.filter((s) => s.enrollment_ended_at);
-  const studentRows = (list) => list.map((s) => row(s.name, s.student_number || "", `data-student="${s.id}"`)).join("");
+  const studentRows = (list) => list.map((s) => {
+    const terms = [s.name, s.student_number].filter(Boolean).join(" ");
+    return `<div data-roster="${e(terms)}"${shown(terms, state.rosterQuery)}>${row(s.name, s.student_number, `data-student="${s.id}"`)}</div>`;
+  }).join("");
   return `<div class="split">${index}<div class="stack"><section class="panel"><div class="bar"><h2>${e(groupName(group))}</h2>
     ${button("Изменить", "data-edit-group")}${button("Создать группу", "data-new-group")}</div>
+    ${group.specialty ? `<p class="group-specialty">${e(group.specialty)}</p>` : ""}
     <div class="bar"><h3>Студенты · ${current.length}</h3>${button("Зачислить", 'data-new-account="student"')}</div>
+    ${students.length ? `<input class="student-search" id="student-search" type="search" aria-label="Найти студента в группе"
+      placeholder="Имя, фамилия или номер студента" value="${e(state.rosterQuery)}">` : ""}
     ${studentRows(current) || empty("Нет зачисленных студентов")}
     ${former.length ? `<details><summary>История состава · ${former.length}</summary>${studentRows(former)}</details>` : ""}
     </section><section class="panel"><div class="bar"><h2>Преподаватели</h2>${button("Назначить", "data-new-assignment")}</div>
@@ -197,10 +221,11 @@ async function groupsView() {
 
 function editGroup(existing) {
   dialog(existing ? "Редактировать группу" : "Создать группу",
-    input("Название", "title", existing?.title, "required maxlength=80") + input("Код", "code", existing?.code, "required maxlength=40"),
+    input("Название", "title", existing?.title, "required maxlength=80") + input("Код", "code", existing?.code, "required maxlength=40") +
+    input("Специальность", "specialty", existing?.specialty, existing ? "maxlength=120" : "required maxlength=120"),
     async (body) => {
       await db("groups", { method: existing ? "PATCH" : "POST", query: { id: existing ? `eq.${existing.id}` : undefined },
-        body: { title: body.title.trim(), code: body.code.trim() } });
+        body: { title: body.title.trim(), code: body.code.trim(), specialty: body.specialty.trim() || null } });
       editor.close();
       await navigate();
     });
@@ -209,7 +234,10 @@ function editGroup(existing) {
 async function editStudent(id) {
   const [student] = await db("students", { query: { id: `eq.${id}` } });
   const canEnd = !student.enrollment_ended_at;
-  dialog(student.name, `<p>${e(groupName(findGroup()))}</p>
+  const group = groups.find((item) => item.id === student.group_id);
+  dialog(student.name, `<dl class="student-details"><dt>Группа</dt><dd>${e(groupName(group))}</dd>
+    <dt>Специальность</dt><dd>${e(group?.specialty || "Не указана")}</dd></dl>
+    ${student.account_id ? button("Редактировать аккаунт", `data-account="${student.account_id}"`) : ""}
     ${canEnd ? "<p>Оценки и посещаемость останутся в журнале группы.</p>" :
       `<p>Зачисление завершено ${e(collegeDate.format(new Date(student.enrollment_ended_at)))}</p>`}`,
     canEnd ? async () => {
@@ -244,14 +272,28 @@ async function assignmentDialog(id) {
 }
 
 async function accountsView() {
-  const found = await rows("profiles", { order: "name,id", role: state.role ? `eq.${state.role}` : undefined });
-  const people = ordered(found, (p) => p.name);
-  return `<div class="bar">${button("Добавить студента", 'data-new-account="student"')}
+  const roles = Object.entries(roleLabel).filter(([key]) => key !== "admin");
+  const toolbar = `<div class="bar">${button("Добавить студента", 'data-new-account="student"')}
     ${button("Добавить преподавателя", 'data-new-account="teacher"')}
-    <select id="role" aria-label="Роль">${option("", "Все роли", state.role)}${Object.entries(roleLabel).map(([k,v]) => option(k,v,state.role)).join("")}</select></div>
-    <div class="panel">${search()}${people.map((p) => `<div data-search="${e(p.name)}"${shown(p.name)}>${row(p.name,
-      [roleLabel[p.role], p.active ? "" : "Доступ отключён", p.must_change_password ? "Ожидает смены пароля" : ""].filter(Boolean).join(" · "),
-      `data-account="${p.id}"`)}</div>`).join("") || empty("Аккаунтов нет")}</div>`;
+    <select id="role" aria-label="Роль">${roles.map(([key, label]) => option(key, label, state.role)).join("")}</select></div>`;
+
+  const studentRole = state.role === "student";
+  const groupFilterBar = studentRole ? `<div class="toolbar">${groupFilter()}</div>` : "";
+  if (studentRole && !state.group) return toolbar + groupFilterBar + empty("Выберите группу, чтобы открыть аккаунты студентов");
+
+  const found = studentRole ? (await rows("students", {
+    group_id: `eq.${state.group}`, account_id: "not.is.null", enrollment_ended_at: "is.null",
+    select: "id,student_number,profiles(id,name,role,active,must_change_password)",
+  })).flatMap((student) => student.profiles ? [{ ...student.profiles, student_number: student.student_number }] : [])
+    : await rows("profiles", { order: "name,id", role: "eq.teacher" });
+  const people = ordered(found, (p) => p.name);
+  return toolbar + groupFilterBar + `<div class="panel">${search(studentRole ? "Найти студента в группе" : "Найти преподавателя")}
+    ${people.map((p) => {
+      const terms = [p.name, p.student_number].filter(Boolean).join(" ");
+      return `<div data-search="${e(terms)}"${shown(terms)}>${row(p.name,
+        [p.student_number, p.active ? "" : "Доступ отключён", p.must_change_password ? "Ожидает смены пароля" : ""].filter(Boolean).join(" · "),
+        `data-account="${p.id}"`)}</div>`;
+    }).join("") || empty("Аккаунтов нет")}</div>`;
 }
 
 function credentials(title, result) {
@@ -274,8 +316,15 @@ function createAccount(role) {
 async function editAccount(id) {
   const [profile] = await db("profiles", { query: { id: `eq.${id}` } });
   if (profile.role === "admin") return dialog(profile.name, "<p>Директор</p>");
-  const detail = await account("details", { id });
-  dialog(profile.name,
+  const [detail, memberships] = await Promise.all([
+    account("details", { id }),
+    profile.role === "student" ? db("students", { query: { select: "group_id,enrollment_ended_at", account_id: `eq.${id}` } }) : [],
+  ]);
+  const membership = memberships[0];
+  const group = groups.find((item) => item.id === membership?.group_id);
+  const membershipDetails = group ? `<dl class="student-details"><dt>${membership.enrollment_ended_at ? "Прежняя группа" : "Группа"}</dt>
+    <dd>${e(groupName(group))}</dd><dt>Специальность</dt><dd>${e(group.specialty || "Не указана")}</dd></dl>` : "";
+  dialog(profile.name, membershipDetails +
     input("Имя и фамилия", "name", profile.name, "required maxlength=120") +
     input("Логин", "login", detail.login, "required maxlength=64") +
     `<label class="check"><input type="checkbox" name="active"${profile.active ? " checked" : ""}> Доступ включён</label>
@@ -536,6 +585,7 @@ async function onAction(button) {
   if ("logout" in action) {
     if (editor.open) editor.close();
     director = null;
+    revision = undefined;
     const result = signOut();
     loginScreen();
     return result;
@@ -547,7 +597,7 @@ async function onAction(button) {
     return;
   }
   if (action.group) {
-    Object.assign(state, { group: action.group, subject: "" });
+    Object.assign(state, { group: action.group, rosterQuery: "", subject: "" });
     return navigate();
   }
   if (action.newAccount) return createAccount(action.newAccount);
@@ -583,6 +633,29 @@ document.body.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (button && Object.keys(button.dataset).length) onAction(button).catch(handleError);
 });
+
+async function refreshIfChanged() {
+  if (!director || checkingRevision || document.hidden || editor.open ||
+    document.activeElement?.matches("input, select, textarea") ||
+    document.querySelector('#content[aria-busy="true"]')) return;
+  checkingRevision = true;
+  const user = director.id;
+  const version = viewVersion;
+  try {
+    const [sync] = await db("diary_sync", { query: { select: "revision", id: "eq.true" } });
+    if (!sync || director?.id !== user || version !== viewVersion) return;
+    const changed = revision !== undefined && revision !== sync.revision;
+    revision = sync.revision;
+    if (changed && !editor.open && !document.activeElement?.matches("input, select, textarea")) await navigate();
+  } catch (error) {
+    if (error.status === 401) await handleError(error);
+  } finally {
+    checkingRevision = false;
+  }
+}
+
+document.addEventListener("visibilitychange", refreshIfChanged);
+setInterval(refreshIfChanged, 12_000);
 
 if (hasSession()) {
   try {

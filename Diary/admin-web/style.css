@@ -148,3 +148,10 @@ legend { font-weight: 600; margin: 0 0 6px; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .top { flex-wrap: wrap; }
 }
+.item-link[aria-current="true"] { background: var(--soft); color: var(--brand); }
+.group-specialty { margin: 0 0 16px; }
+.student-search { width: 100%; margin: 2px 0 8px; }
+.student-details { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; }
+.student-details dt { color: var(--muted); }
+.student-details dd { margin: 0; overflow-wrap: anywhere; }
+.top-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }

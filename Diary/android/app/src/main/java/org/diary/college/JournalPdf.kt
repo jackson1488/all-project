@@ -6,6 +6,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.text.TextUtils
+import android.text.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
@@ -137,7 +138,7 @@ private object JournalPdf {
         }
         canvas.drawText(title, center, 39f, titlePaint)
 
-        val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF55584F.toInt()
             textSize = 11f
             textAlign = Paint.Align.CENTER
@@ -201,7 +202,7 @@ private object JournalPdf {
         }
         canvas.drawRect(RectF(x, y, x + width, y + height), border)
 
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF252620.toInt()
             textSize = if (header) 9f else 10f
             typeface = Typeface.create(

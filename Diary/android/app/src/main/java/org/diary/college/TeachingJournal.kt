@@ -51,7 +51,7 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
     val horizontal = rememberScrollState()
     val dayFormat = DateTimeFormatter.ofPattern("dd.MM", locale)
     val monthTitle = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale))
-    val subjectTitle = active?.let(model::subject).orEmpty()
+    val subjectTitle = if (active == null) "" else model.subject(active)
     val absentLabel = stringResource(R.string.absent)
     val exportHeaders = listOf(stringResource(R.string.student)) +
         lessons.map { lessonDay(it)?.format(dayFormat).orEmpty() }

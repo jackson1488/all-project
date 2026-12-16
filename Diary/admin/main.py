@@ -122,9 +122,12 @@ def language(locale: str):
 
 @app.post("/login")
 def login(req: Request, email: str = Form(), password: str = Form()):
+    username = email.strip()
+    if username.lower() == "admin":
+        username = "admin@diary.example"
     try:
         state = api("/auth/v1/token", method="POST", params={"grant_type": "password"},
-                    data={"email": email, "password": password})
+                    data={"email": username, "password": password})
         now = time.time()
         session = Session(state["access_token"], state["refresh_token"], state["user"]["id"],
                           now + state["expires_in"], secrets.token_urlsafe(32), now)

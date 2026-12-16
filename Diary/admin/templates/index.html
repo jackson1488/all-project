@@ -40,7 +40,7 @@
   {% endif %}
   {% if not session %}
     <form class="login panel" action="/login" method="post">
-      {{ field('email',t.email,type='email') }}{{ field('password',t.password,type='password') }}<button>{{ t.sign_in }}</button>
+      {{ field('email',t.username) }}{{ field('password',t.password,type='password') }}<button>{{ t.sign_in }}</button>
     </form>
   {% elif not error %}
     {% if page == 'accounts' %}

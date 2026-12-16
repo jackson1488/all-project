@@ -323,6 +323,21 @@ def request_quit(key,refs):
     except Exception:
         return False
 
+def rustdesk_service_enabled():
+    return Path('/usr/local/share/my-fedora/rustdesk-on-demand').is_file()
+
+def rustdesk_service_state():
+    active=command('/usr/bin/systemctl','is-active','--quiet','rustdesk.service').returncode==0
+    return dict(id='RustDesk',name='RustDesk',active=active,own=True,refs=[],internal=[])
+
+def manage_rustdesk_service(action):
+    if action not in ('start','stop'):
+        raise ValueError()
+    result=command('/usr/bin/systemctl','--no-ask-password',action,'rustdesk.service')
+    if result.returncode:
+        raise RuntimeError('Не удалось переключить службу RustDesk. Проверь разрешение My Fedora на ноутбуке.')
+    return rustdesk_service_state()
+
 def menu(action,records):
     active=running()
     listing={key:key for key in SERVICES}
@@ -340,6 +355,9 @@ def menu(action,records):
                 groups[key]=exe
     result=[]
     for key,label in listing.items():
+        if key=='RustDesk' and rustdesk_service_enabled():
+            result.append(rustdesk_service_state())
+            continue
         owned=unit(key) in active
         found=roots(records,key) if key in SERVICES else [
             p for p in records.values() if desktop_matches(p,key,groups.get(key))
@@ -351,6 +369,8 @@ def menu(action,records):
 
 def manage(q):
     key=q['id']
+    if key=='RustDesk' and rustdesk_service_enabled():
+        return manage_rustdesk_service(q['action'])
     mode='home' if key in SERVICES else 'apps'
     def status():
         return next(row for row in menu(mode,snapshot()) if row['id']==key)
@@ -504,7 +524,7 @@ def dispatch(q):
     if action=='rustdesk_start':
         state=manage({'id':'RustDesk','action':'start'})
         if not state['active']:
-            raise RuntimeError('RustDesk не запустился в графическом сеансе.')
+            raise RuntimeError('RustDesk не запустился на Фёдоре.')
         result=command('/usr/bin/rustdesk','--get-id')
         import re
         peer=result.stdout.strip()

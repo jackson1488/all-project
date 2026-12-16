@@ -141,7 +141,7 @@ enum class SignInRole(val value: String, val demoLogin: String, val demoPassword
 
 private val loginFormat = Regex("[a-z0-9][a-z0-9_-]*(?:[.][a-z0-9][a-z0-9_-]*)*")
 private val nameSeparators = Regex("[.\\s]+")
-private val nameTransliteration = "абвгдеёжзийклмнңоөпрстуүфхцчшщъыьэюя".zip(
+private val nameTransliteration = "абвгдеёжзийклмнңоөпрстуүфхцчшщъыьэюя".toList().zip(
     listOf("a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "i", "k", "l", "m", "n", "ng",
         "o", "o", "p", "r", "s", "t", "u", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "",
         "e", "yu", "ya")

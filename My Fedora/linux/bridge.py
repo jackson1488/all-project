@@ -280,8 +280,42 @@ def manage(q):
             return current
     return current
 
+def gpu_sample():
+    """Read DRM engine time for this user's graphics clients."""
+    clients = {}
+    for proc in Path('/proc').iterdir():
+        try:
+            if not proc.name.isdecimal() or proc.stat().st_uid != os.getuid():
+                continue
+            for fd in (proc/'fd').iterdir():
+                try:
+                    if not os.readlink(fd).startswith('/dev/dri/'):
+                        continue
+                    data = dict(line.split(':',1) for line in (proc/'fdinfo'/fd.name).read_text().splitlines() if ':' in line)
+                    if 'drm-client-id' not in data:
+                        continue
+                    client = (data.get('drm-pdev',data.get('drm-driver','')).strip(),data['drm-client-id'].strip())
+                    for key,value in data.items():
+                        if key.startswith('drm-engine-') and value.strip().endswith(' ns'):
+                            counter = (client,key)
+                            clients[counter] = max(clients.get(counter,0),int(value.split()[0]))
+                except (OSError,ValueError):
+                    continue
+        except OSError:
+            continue
+    return time.monotonic_ns(),clients
+
+def gpu_percent(old,new):
+    elapsed = max(1,new[0]-old[0])
+    engines = {}
+    for counter in old[1].keys() & new[1].keys():
+        engine=counter[0][0],counter[1]
+        engines[engine]=engines.get(engine,0)+max(0,new[1][counter]-old[1][counter])
+    return min(100,round(100*max(engines.values())/elapsed)) if engines else None
+
 def dashboard(action):
     first=io_counts()
+    gpu_before=gpu_sample() if action=='tasks' else None
     before=read_cpu()
     old=snapshot() if action=='tasks' else {}
     time.sleep(.32)
@@ -294,6 +328,7 @@ def dashboard(action):
                 total=round(mem['MemTotal']/1048576,1),count=len(records))
     result.update(io_rates(first,io_counts()))
     if action=='tasks':
+        result['gpu']=gpu_percent(gpu_before,gpu_sample())
         rows=[]
         for pid,p in records.items():
             prev=old.get(pid)

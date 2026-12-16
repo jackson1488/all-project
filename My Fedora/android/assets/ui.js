@@ -1,14 +1,14 @@
 'use strict';
 const $=s=>document.querySelector(s), main=$('main'), nav=$('nav');
 const paths={
- gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0.4.5 0 1 1 8 0',
+ gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0.4.6 0 1 1 8 0',
  code:'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
  desktop:'M2 4h20v13H2z M12 17v4 M7 21h10',
  route:'M5 6v12M5 12c10 0 5-6 14-6M5 12c10 0 5 6 14 6 M16 3l3 3-3 3 M16 15l3 3-3 3',
  shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6z M8 12l3 3 5-6',
  home:'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
  chat:'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5',
- camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0.4.5 0 1 1 8 0',
+ camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0.4.6 0 1 1 8 0',
  files:'M2 5h8l2 3h10v12H2z M3 11h18',
  apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  link:'M9 15l6-6 M7 12l-2 2a4 4 0 0 0 6 6l3-3 M17 12l2-2a4 4 0 0 0-6-6l-3 3',
@@ -57,7 +57,7 @@ function reset(key,title){
  rev++;clearTimeout(timer);screen=key;main.dataset.page=key;main.replaceChildren();window.scrollTo(0,0);
  main.classList.remove('enter');void main.offsetWidth;main.classList.add('enter');
  [...nav.children].forEach((e,i)=>e.classList.toggle('on',tabs[i]===key||(key==='tasks'&&i===4)||(key==='archive'&&i===3)||(key==='threads'&&i===1)));
- $('header strong').textContent=title||nameMap[key];$('#back').hidden=key==='home';$('#settings').hidden=key==='settings';
+ $('header strong').textContent=title||nameMap[key];$('#back').hidden=['home','chat','apps'].includes(key)||(key==='files'&&!path.length);$('#settings').hidden=key==='settings';
  $('header').classList.toggle('root',key==='home');return rev;
 }
 function item(parent,name,desc,icon){
@@ -77,7 +77,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.5');
+ el('small',main,'My Fedora  ·  0.4.6');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -146,6 +146,20 @@ function rate(n){
 }
 function graph(parent,k,title){
  const box=el('div',parent,'','chart '+k);el('small',box,title);el('b',box,'—');
+ box.setAttribute('role','button');box.tabIndex=0;box.setAttribute('aria-expanded','false');
+ const toggle=()=>{
+  const expand=!box.classList.contains('expanded');
+  for(const other of parent.children){
+   other.classList.remove('expanded');other.setAttribute('aria-expanded','false');
+  }
+  if(expand){
+   box.classList.add('expanded');box.setAttribute('aria-expanded','true');
+   box.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  }
+ };
+ box.onclick=toggle;
+ box.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}};
+
  const chart=document.createElementNS('http://www.w3.org/2000/svg','svg');
  chart.setAttribute('viewBox','0 0 200 68');chart.setAttribute('preserveAspectRatio','none');
  chart.innerHTML='<path class="grid" d="M0 17H200 M0 34H200 M0 51H200 M40 0V68 M80 0V68 M120 0V68 M160 0V68"/><path class="area"/><path class="line"/><path class="second"/>';box.appendChild(chart);
@@ -155,20 +169,21 @@ function update(r){
  const now=Date.now();
  if(trail.length&&now-trail[trail.length-1].time>30000)trail=[];
  trail.push({...r,time:now});trail=trail.filter(x=>now-x.time<60000);
- const details={cpu:r.count+' процессов',ram:(r.ram*r.total/100).toFixed(1)+' из '+r.total+' ГБ',disk:'Чтение '+rate(r.read)+' · Запись '+rate(r.write),rx:'Отправка '+rate(r.tx)};
- for(const k of ['cpu','ram','disk','rx']){
+ const details={gpu:Number.isFinite(r.gpu)?'Графические процессы пользователя':'Данные GPU недоступны',cpu:r.count+' процессов',ram:(r.ram*r.total/100).toFixed(1)+' из '+r.total+' ГБ',disk:'Чтение '+rate(r.read)+' · Запись '+rate(r.write),rx:'Отправка '+rate(r.tx)};
+ for(const k of ['cpu','gpu','ram','disk','rx']){
   const box=$('.chart.'+k);if(!box)continue;
-  box.querySelector('b').textContent=k==='rx'?rate(r.rx):r[k]+'%';
+  box.querySelector('b').textContent=k==='rx'?rate(r.rx):Number.isFinite(r[k])?r[k]+'%':'—';
   box.querySelector('.detail').textContent=details[k];
   const max=k==='rx'?Math.max(1024,...trail.map(t=>Math.max(t.rx,t.tx))):100;
   function series(key){
-   const pts=trail.map(a=>[200-(now-a.time)/300,66-64*Math.min(1,(a[key]||0)/max)]);
+   const pts=trail.filter(a=>Number.isFinite(a[key])).map(a=>[200-(now-a.time)/300,66-64*Math.min(1,a[key]/max)]);
+   if(!pts.length)return '';
    if(pts.length===1)pts.unshift([193,pts[0][1]]);
    return 'M'+pts.map(p=>p.join(',')).join(' L');
   }
   const line=series(k);
   box.querySelector('.line').setAttribute('d',line);
-  box.querySelector('.area').setAttribute('d',line+' L200 68 L'+(trail.length===1?193:200-(now-trail[0].time)/300)+' 68 Z');
+  box.querySelector('.area').setAttribute('d',line?line+' L200 68 L'+(trail.length===1?193:200-(now-trail[0].time)/300)+' 68 Z':'');
   if(k==='rx')box.querySelector('.second').setAttribute('d',series('tx'));
  }
  for(const ring of document.querySelectorAll('.ring')){
@@ -191,7 +206,7 @@ function monitor(){
   }
  }else{
   const plots=el('div',card,'','plots');
-  for(const [k,label] of [['cpu','Процессор'],['ram','Память'],['disk','Активность диска'],['rx','Сеть · приём']])graph(plots,k,label);
+  for(const [k,label] of [['cpu','Процессор'],['gpu','Видеокарта'],['ram','Память'],['disk','Активность диска'],['rx','Сеть · приём']])graph(plots,k,label);
  }
  el('small',card,'Собираем данные…','summary');
 }

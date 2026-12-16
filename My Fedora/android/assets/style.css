@@ -117,3 +117,14 @@ nav{
   mask-image:linear-gradient(transparent,#000 17%,#000);
 }
 .tools{top:60px}
+.gpu{color:#b28cff}
+.chart[role=button]{cursor:pointer;scroll-margin-top:76px}
+.chart svg{transition:height .27s cubic-bezier(.2,.82,.25,1)}
+.chart.expanded{
+  grid-column:1/-1;
+  grid-row:1;
+  animation:chart-expand .25s ease-out;
+}
+.chart.expanded svg{height:148px}
+@keyframes chart-expand{from{opacity:.55;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.chart svg{transition:none}.chart.expanded{animation:none}}

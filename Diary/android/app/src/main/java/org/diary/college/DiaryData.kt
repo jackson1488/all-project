@@ -244,13 +244,19 @@ class DiaryModel(application: Application) : AndroidViewModel(application) {
     fun login(login: String, password: String, role: SignInRole) {
         if (busy) return
         val username = normalizedLogin(login) ?: return
-        val account = if (BuildConfig.ENABLE_DEMO_ALIAS && username == "demo") role.demoLogin else username
+        val demoAlias = BuildConfig.ENABLE_DEMO_ALIAS && username in setOf("demo", "teacher", "student")
+        if (demoAlias && (password != username || username != "demo" && username != role.value)) {
+            signInError = R.string.login_error
+            return
+        }
+        val account = if (demoAlias) role.demoLogin else username
+        val accountPassword = if (demoAlias) "DiaryDemo-demo" else password
         signInError = null
         loadJob = viewModelScope.launch {
             busy = true
             try {
                 val response = api.call("/auth/v1/token", "POST", parameters = mapOf("grant_type" to "password"),
-                    body = obj("email" to "$account@diary.example", "password" to password))
+                    body = obj("email" to "$account@diary.example", "password" to accountPassword))
                 session = Session.from(JSONObject(response))
                 load(role)
                 session?.let(store::save)

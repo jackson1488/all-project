@@ -218,9 +218,9 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            OutlinedTextField(
+            DiaryField(
                 value = login, onValueChange = { login = it.take(64); model.dismissSignInError() },
-                modifier = Modifier.fillMaxWidth(), shape = FieldShape, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text(stringResource(R.string.username)) },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
@@ -228,9 +228,9 @@ private fun Credentials(model: DiaryModel, role: SignInRole) {
                 isError = login.isNotBlank() && !validLogin,
                 enabled = !model.busy
             )
-            OutlinedTextField(
+            DiaryField(
                 value = password, onValueChange = { password = it; model.dismissSignInError() },
-                modifier = Modifier.fillMaxWidth(), shape = FieldShape, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text(stringResource(R.string.password)) },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                 trailingIcon = {

@@ -34,12 +34,33 @@ def ensure_account(email, password, name, role):
     print(f"{role}: {email if role == 'admin' else email.split('@', 1)[0]}")
 
 
+def configure_shared_demo():
+    targets = (("teacher01", "teacher"), ("student01", "student"))
+    users = request("/auth/v1/admin/users", privileged=True, params={"page": 1, "per_page": 1000})["users"]
+    by_email = {user["email"]: user["id"] for user in users}
+    for login, role in targets:
+        email = account_email(login)
+        user_id = by_email.get(email)
+        profiles = request("/rest/v1/profiles", privileged=True,
+                           params={"id": f"eq.{user_id}", "select": "role,active"}) if user_id else []
+        if profiles != [{"role": role, "active": True}]:
+            raise RuntimeError(f"Active {role} demo account {login} is required")
+    for login, _ in targets:
+        user_id = by_email[account_email(login)]
+        request(f"/auth/v1/admin/users/{user_id}", method="PUT", privileged=True,
+                data={"password": "DiaryDemo-demo"})
+        print(f"Shared demo sign-in configured for {login}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Create Diary accounts in the configured Supabase project")
-    parser.add_argument("operation", choices=("admin", "demo"))
+    parser.add_argument("operation", choices=("admin", "demo", "shared-demo"))
     parser.add_argument("--email")
     parser.add_argument("--name", default="Diary Administrator")
     args = parser.parse_args()
+    if args.operation == "shared-demo":
+        configure_shared_demo()
+        return
     if args.operation == "admin" and not args.email:
         parser.error("--email is required for admin")
     password = getpass("Password (at least 12 characters): ")

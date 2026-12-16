@@ -169,9 +169,9 @@ private fun LessonEditor(model: DiaryModel, assignments: List<JSONObject>, origi
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val choices = assignments.map { it.id() to "${model.group(it.text("group_id"))} · ${model.subject(it)}" }
                 Picker(stringResource(R.string.subjects), assignmentId, choices, { assignmentId = it })
-                OutlinedTextField(start, { start = it }, label = { Text(stringResource(R.string.starts)) }, singleLine = true)
-                OutlinedTextField(end, { end = it }, label = { Text(stringResource(R.string.ends)) }, singleLine = true)
-                OutlinedTextField(room, { room = it }, label = { Text(stringResource(R.string.room)) }, singleLine = true)
+                DiaryField(start, { start = it }, label = { Text(stringResource(R.string.starts)) }, singleLine = true)
+                DiaryField(end, { end = it }, label = { Text(stringResource(R.string.ends)) }, singleLine = true)
+                DiaryField(room, { room = it }, label = { Text(stringResource(R.string.room)) }, singleLine = true)
                 if (!valid && start.isNotBlank() && end.isNotBlank()) Text(stringResource(R.string.invalid_time),
                     color = MaterialTheme.colorScheme.error)
             }
@@ -256,7 +256,7 @@ private fun HeaderAction(title: String, enabled: Boolean, action: () -> Unit) {
 private fun EditName(label: Int, initial: String, busy: Boolean, close: () -> Unit, save: (String) -> Unit) {
     var value by remember { mutableStateOf(initial) }
     AlertDialog(onDismissRequest = close, title = { Text(stringResource(label)) },
-        text = { OutlinedTextField(value, { value = it.take(120) }, singleLine = true) },
+        text = { DiaryField(value, { value = it.take(120) }, singleLine = true) },
         confirmButton = { TextButton(onClick = { save(value.trim()) }, enabled = value.isNotBlank() && !busy) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
 }
@@ -274,7 +274,7 @@ private fun Picker(label: String, value: String, options: List<Pair<String, Stri
                    modifier: Modifier = Modifier) {
     var visible by remember { mutableStateOf(false) }
     Box(modifier) {
-        OutlinedButton(onClick = { visible = true }) {
+        FilledTonalButton(onClick = { visible = true }) {
             val current = options.find { it.first == value }?.second
             Text(if (current.isNullOrBlank()) label else "$label · $current")
         }
@@ -326,6 +326,7 @@ private fun markLabel(mark: JSONObject?): String {
     return "${stringResource(R.string.grade)} $grade · ${stringResource(attendance)}"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MarkEditor(name: String, original: JSONObject?, busy: Boolean, close: () -> Unit,
                        save: (Int?, String?) -> Unit) {
@@ -333,10 +334,27 @@ private fun MarkEditor(name: String, original: JSONObject?, busy: Boolean, close
     var attendance by remember { mutableStateOf(original?.text("attendance").orEmpty()) }
     AlertDialog(onDismissRequest = close, title = { Text(name) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Picker(stringResource(R.string.grade), grade, listOf("" to "—", "2" to "2", "3" to "3", "4" to "4", "5" to "5"), { grade = it })
-            Picker(stringResource(R.string.attendance), attendance, listOf(
-                "" to stringResource(R.string.unmarked), "present" to stringResource(R.string.present),
-                "absent" to stringResource(R.string.absent)), { attendance = it })
+            Text(stringResource(R.string.grade), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("2", "3", "4", "5", "").forEach { score ->
+                    FilterChip(
+                        selected = grade == score,
+                        onClick = { grade = score },
+                        label = { Text(score.ifBlank { "—" }) }
+                    )
+                }
+            }
+            Text(stringResource(R.string.attendance), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("present" to R.string.present, "absent" to R.string.absent, "" to R.string.unmarked)
+                    .forEach { (value, label) ->
+                        FilterChip(
+                            selected = attendance == value,
+                            onClick = { attendance = value },
+                            label = { Text(stringResource(label)) }
+                        )
+                    }
+            }
         }
     }, confirmButton = { TextButton(onClick = { save(grade.toIntOrNull(), attendance.ifBlank { null }) },
         enabled = !busy) { Text(stringResource(R.string.save)) } },
@@ -404,9 +422,9 @@ fun ReportsScreen(model: DiaryModel) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(start, { start = it.take(10) }, label = { Text(stringResource(R.string.from_date)) },
+                DiaryField(start, { start = it.take(10) }, label = { Text(stringResource(R.string.from_date)) },
                     singleLine = true, modifier = Modifier.weight(1f), isError = !valid)
-                OutlinedTextField(end, { end = it.take(10) }, label = { Text(stringResource(R.string.to_date)) },
+                DiaryField(end, { end = it.take(10) }, label = { Text(stringResource(R.string.to_date)) },
                     singleLine = true, modifier = Modifier.weight(1f), isError = !valid)
             }
         }
@@ -468,7 +486,7 @@ fun ConversationScreen(model: DiaryModel, conversation: String, contact: String)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it.take(4000); pendingId = UUID.randomUUID().toString() },
+            DiaryField(text, { text = it.take(4000); pendingId = UUID.randomUUID().toString() },
                 modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.message)) }, maxLines = 4,
                 enabled = !sending && model.online)
             IconButton(enabled = model.online && !sending && text.isNotBlank(), onClick = {

@@ -33,8 +33,9 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - name: Install Android platform and build tools
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        with:
+          log-accepted-android-sdk-licenses: 'false'
+          packages: 'platforms;android-35 build-tools;35.0.0'
       - name: Validate configuration and restore signing key
         env:
           KEYSTORE_B64: ${{ secrets.DIARY_KEYSTORE_B64 }}

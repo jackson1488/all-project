@@ -3,6 +3,7 @@ package org.diary.college
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -214,7 +215,7 @@ fun ConversationScreen(model: DiaryModel, thread: ChatThread) {
                         leadingIcon = { Icon(Icons.Default.Image, null) },
                         onClick = {
                             attachmentMenuExpanded = false
-                            selectPhoto.launch(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            selectPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
                     )
                     DropdownMenuItem(

@@ -85,6 +85,7 @@
     <string name="choose_file">Файл тандоо</string>
     <string name="message_sent">Жөнөтүлдү</string>
     <string name="message_read">Окулду</string>
+    <string name="clear_mark">Тазалоо</string>
     <string name="subject">Сабак</string>
     <string name="date">Күнү</string>
     <string name="export_pdf">PDF жүктөп алуу</string>

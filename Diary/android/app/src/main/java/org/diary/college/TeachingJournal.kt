@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.Instant
@@ -27,7 +28,7 @@ import java.time.format.DateTimeFormatter
 internal fun lessonDay(lesson: JSONObject): LocalDate? =
     runCatching { Instant.parse(lesson.text("starts_at")).atZone(COLLEGE_ZONE).toLocalDate() }.getOrNull()
 
-private val StudentWidth = 146.dp
+private val StudentWidth = 112.dp
 private val LessonWidth = 60.dp
 
 @Composable
@@ -43,7 +44,7 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
     val students = model.rows("students").filter { it.text("group_id") == groupId }
     val lessons = model.rows("lessons").filter {
         active != null && it.text("assignment_id") == active.id() && lessonDay(it)?.let(YearMonth::from) == month
-    }
+    }.sortedBy { it.text("starts_at") }
     val marks = model.rows("marks").filter { it.text("group_id") == groupId }
         .associateBy { it.text("lesson_id") to it.text("student_id") }
     val horizontal = rememberScrollState()
@@ -205,6 +206,10 @@ private fun JournalGradeCell(
             Box(contentAlignment = Alignment.Center) { Text(value) }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.clear_mark)) }, onClick = {
+                saveJournalMark(model, groupId, student, lesson, mark, "")
+                expanded = false
+            })
             DropdownMenuItem(text = { Text(absentLabel) }, onClick = {
                 saveJournalMark(model, groupId, student, lesson, mark, "absent")
                 expanded = false
@@ -249,7 +254,8 @@ private fun JournalRow(name: String, horizontal: ScrollState, onName: (() -> Uni
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.width(StudentWidth).then(
                 if (onName != null) Modifier.clickable(onClick = onName) else Modifier
-            ).padding(horizontal = 10.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+            ).padding(horizontal = 8.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.weight(1f).horizontalScroll(horizontal), verticalAlignment = Alignment.CenterVertically,
                 content = cells)
         }

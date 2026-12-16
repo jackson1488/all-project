@@ -85,6 +85,7 @@
     <string name="choose_file">Выбрать файл</string>
     <string name="message_sent">Отправлено</string>
     <string name="message_read">Прочитано</string>
+    <string name="clear_mark">Пусто</string>
     <string name="subject">Предмет</string>
     <string name="date">Дата</string>
     <string name="export_pdf">Скачать PDF</string>

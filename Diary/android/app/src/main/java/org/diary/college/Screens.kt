@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
@@ -174,12 +175,28 @@ fun GroupsScreen(model: DiaryModel, open: (String) -> Unit) {
     val subjects = model.rows("assignments")
         .filter { it.text("teacher_id") == model.userId && it.optBoolean("active", true) }
         .groupBy { it.text("group_id") }
-    val groups = model.rows("groups").filter { it.id() in subjects }
+    val groups = model.rows("groups").filter { it.id() in subjects }.sortedBy { it.groupTitle() }
     Feed {
         if (groups.isEmpty()) item { Empty() }
         items(groups, key = { it.id() }) { group ->
             val detail = subjects[group.id()].orEmpty().map { model.subject(it) }.distinct().joinToString(" · ")
-            CardRow(group.groupTitle(), detail, { open(group.id()) })
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().clickable { open(group.id()) }
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(group.groupTitle(), style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f), thickness = .5.dp)
+            }
         }
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,8 +148,9 @@ fun ConversationScreen(model: DiaryModel, thread: ChatThread) {
         val jobs = if (model.online) model.watchChat(thread) else emptyList()
         onDispose { jobs.forEach { it.cancel() } }
     }
-    LaunchedEffect(model.messages.size) {
-        if (model.messages.isNotEmpty()) list.scrollToItem(model.messages.lastIndex)
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(model.messages.size, keyboardVisible) {
+        if (model.messages.isNotEmpty()) list.animateScrollToItem(model.messages.lastIndex)
     }
     Column(Modifier.fillMaxSize().imePadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp,
         top = LocalDiaryTopInset.current + 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

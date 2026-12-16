@@ -85,6 +85,7 @@
     <string name="choose_file">Choose a file</string>
     <string name="message_sent">Sent</string>
     <string name="message_read">Read</string>
+    <string name="clear_mark">Clear</string>
     <string name="subject">Subject</string>
     <string name="date">Date</string>
     <string name="export_pdf">Save PDF</string>

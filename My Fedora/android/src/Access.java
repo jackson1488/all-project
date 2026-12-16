@@ -207,8 +207,7 @@ final class Access {
                 byte[] pass=vault.open(code,profile);
                 a.runOnUiThread(()->{
                     if(ticket!=attempt||!a.foreground){Arrays.fill(pass,(byte)0);return;}
-                    failures=0;opened();
-                    a.pool.execute(()->a.connect(profile[0],profile[1],profile[2],pass,false,null,ticket));
+                    failures=0;a.rememberConnection(profile[0],profile[1],profile[2],pass);opened();
                 });
             }catch(Exception e){
                 a.runOnUiThread(()->{
@@ -259,8 +258,7 @@ final class Access {
         mode(vault.profile()==null);
     }
     void start(String addr,String name,String fp,byte[] pass,boolean enroll){
-        int ticket=++attempt;opened();
-        a.pool.execute(()->a.connect(addr,name,fp,pass,enroll,null,ticket));
+        ++attempt;a.rememberConnection(addr,name,fp,pass);opened();
     }
     void enableBio(){
         if(vault.codeLength()==0){
@@ -300,6 +298,7 @@ final class Access {
         clearDigits();enabled=true;busy(false);gate.setVisibility(View.GONE);a.web.setVisibility(View.VISIBLE);a.protectScreen(false);
         ((android.view.inputmethod.InputMethodManager)a.getSystemService("input_method")).hideSoftInputFromWindow(gate.getWindowToken(),0);
         a.js("loggedIn()");
+        a.checkConnection();
         if(a.pending!=null){a.js("showScan('"+a.pending+"')");a.pending=null;}
     }
     void clearBio(){

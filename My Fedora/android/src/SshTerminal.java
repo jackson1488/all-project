@@ -31,7 +31,8 @@ final class SshTerminal {
             closeShell();
             Session ssh=activity.ssh;
             if(ssh==null||!ssh.isConnected()){
-                emit(id,"terminalStatus","SSH отключён");
+                if(ssh!=null)activity.recoverConnection(ssh);
+                emit(id,"terminalStatus","Ждём подключения к Фёдору");
                 return;
             }
             ChannelShell channel=null;
@@ -99,7 +100,11 @@ final class SshTerminal {
         }catch(Exception ignored){}
         finally{
             channel.disconnect();
-            if(terminalId==id&&!destroyed)emit(id,"terminalStatus","Сеанс завершён");
+            if(terminalId==id&&!destroyed){
+                Session current=activity.ssh;
+                if(current!=null&&!current.isConnected())activity.recoverConnection(current);
+                emit(id,"terminalStatus","Сеанс завершён");
+            }
         }
     }
 

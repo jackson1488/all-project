@@ -35,7 +35,7 @@ function confirmAction(title,msg,yes){
 function request(action,data={}){
  return new Promise(resolve=>{callbacks.set(++seq,resolve);Phone.call(seq,JSON.stringify({action,...data}))});
 }
-function reply(id,json){if(callbacks.has(id)){const value=JSON.parse(json);callbacks.get(id)(value);callbacks.delete(id);if(value.error)note(value.error)}}
+function reply(id,json){if(callbacks.has(id)){const value=JSON.parse(json);callbacks.get(id)(value);callbacks.delete(id);if(value.error&&!value.connection)note(value.error)}}
 const tabs=['home','chat','camera','files','apps'];
 tabs.forEach((key,i)=>{
  const b=btn(nav,['Главная','ИИ-чат','','Файлы','Приложения'][i],()=>key==='camera'?request('camera'):go(key),i===2?'cam':'',key);
@@ -44,8 +44,29 @@ tabs.forEach((key,i)=>{
 let timer=0,thread=Date.now(),unlocked=false,trail=[],sortKey='ram',reverse=false,mutating=false;
 const nameMap={home:'My Fedora',terminal:'Терминал',tasks:'Диспетчер задач',apps:'Приложения',archive:'Мои сканы',chat:'ИИ-чат',files:'Файлы',settings:'Настройки',threads:'История чатов'};
 function lockUI(){closeTerminal();unlocked=false;rev++;clearTimeout(timer);main.replaceChildren();if($('dialog').open)$('dialog').close()}
-function loggedIn(){unlocked=true;go('home')}
-function connectionReady(){if(unlocked&&['home','tasks','apps','files'].includes(screen))go(screen)}
+let sshState='connecting';
+const connectionLabels={
+ connecting:'Подключаемся к Фёдору…',online:'Фёдор в сети',offline:'Фёдор недоступен. Повторяем автоматически.',
+ credentials:'Пароль SSH изменился или вход отклонён. Проверь настройки.',
+ hostkey:'Отпечаток SSH изменился. Проверь его на Фёдоре.'
+};
+function paintConnection(){
+ for(const label of document.querySelectorAll('[data-connection]')){
+  label.textContent=connectionLabels[sshState]||connectionLabels.connecting;
+  label.classList.toggle('good',sshState==='online');
+ }
+}
+function connectionBadge(parent){
+ const label=el('small',parent,'','connection-status');
+ label.dataset.connection='';paintConnection();return label;
+}
+function loggedIn(){unlocked=true;sshState=Phone.connectionStatus();go('home')}
+function connectionChanged(state){
+ sshState=state;paintConnection();
+ if(!unlocked||state!=='online')return;
+ if((screen==='files'||screen==='apps')&&main.querySelector('.waiting-remote'))go(screen);
+ if(screen==='terminal'&&terminalSession?.waiting)terminalSession.retry();
+}
 function backPage(){
  if($('dialog').open)return $('dialog').close();
  if(screen==='files'&&path.length){path.pop();return go('files')}
@@ -78,7 +99,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.7');
+ el('small',main,'My Fedora  ·  0.4.8');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});
@@ -243,6 +264,7 @@ function taskTable(){
 async function watch(key,current){
  monitor();let services,paint;
  if(key==='home'){
+  connectionBadge(main);
   const commandRow=el('div',main,'','row terminal-actions');
   btn(commandRow,'Терминал',()=>showTerminal(false),'primary','terminal');
   btn(commandRow,'OpenCode CLI',()=>showTerminal(true),'','code');
@@ -259,8 +281,9 @@ async function watch(key,current){
      const r=await request(key);
      if(current!==rev||!unlocked)return;
      if(r.error){
-       $('.summary').textContent='Обновление остановлено';
-       btn(main,'Повторить',()=>go(key),'wide','refresh');btn(main,'Подключиться заново',()=>request('logout'),'wide');return;
+       $('.summary').textContent=r.connection?(connectionLabels[sshState]||connectionLabels.connecting):'Данные временно недоступны';
+       if(current===rev)timer=setTimeout(tick,2500);
+       return;
      }
      update(r);
      if(!$('dialog').open&&!mutating){
@@ -295,10 +318,11 @@ async function go(key){
   if(path.length)btn(main,'На уровень выше',()=>{path.pop();go('files')},'wide');
  }
  if(key==='apps')btn(main,'Диспетчер задач',()=>go('tasks'),'wide primary','tasks');
- const wait=el('p',main,'Подключаемся к Fedora…','wait');
+ const wait=connectionBadge(main);wait.classList.add('waiting-remote');
  const r=await request(key,key==='files'?{path}:{});
- if(current!==rev)return;wait.remove();
- if(r.error){btn(main,'Войти заново',()=>request('logout'),'wide');return}
+ if(current!==rev)return;
+ if(r.error){if(!r.connection){wait.remove();btn(main,'Повторить',()=>go(key),'wide')}return}
+ wait.remove();
  if(key==='apps')return catalog(r.apps,current);
  if(key==='files')filterList(r.items,(list,a)=>{
    const e=item(list,a.name,a.folder?'Папка':Math.ceil(a.bytes/1024)+' КБ',a.folder?'files':'doc');
@@ -384,7 +408,7 @@ function showTerminal(opencode){
  term.loadAddon(fit);
  term.open(host);
  const id=++terminalSequence;
- let ctrl=false,ready=false;
+ let ctrl=false,ready=false,started=false;
  const send=data=>{
   if(terminalSession?.id!==id||!ready)return;
   if(ctrl){
@@ -403,12 +427,20 @@ function showTerminal(opencode){
  term.onResize(({cols,rows})=>Phone.terminalResize(id,cols,rows));
  const resize=new ResizeObserver(()=>{if(terminalSession?.id===id)fit.fit()});
  resize.observe(host);
- terminalSession={id,term,resize,status,setReady(v){ready=v}};
- requestAnimationFrame(()=>{
-  if(current!==rev||terminalSession?.id!==id)return;
-  fit.fit();
-  Phone.terminalOpen(id,term.cols,term.rows,opencode);
- });
+ terminalSession={id,term,resize,status,waiting:false,setReady(v){ready=v;started=started||v},
+  retry(){
+   if(current!==rev||terminalSession?.id!==id)return;
+   if(sshState!=='online'){
+    status.textContent=connectionLabels[sshState]||connectionLabels.connecting;
+    this.waiting=true;
+    return;
+   }
+   this.waiting=false;fit.fit();
+   Phone.terminalOpen(id,term.cols,term.rows,opencode&&!started);
+  }
+ };
+ requestAnimationFrame(()=>terminalSession?.id===id&&terminalSession.retry());
+
 }
 function terminalOutput(id,base64){
  if(terminalSession?.id!==id)return;
@@ -419,8 +451,10 @@ function terminalStatus(id,message){
  if(terminalSession?.id!==id)return;
  terminalSession.setReady(!message);
  terminalSession.status.textContent=message||'Фёдор · SSH';
- if(message==='SSH отключён'){
+ if(message==='Ждём подключения к Фёдору'){
+  terminalSession.waiting=true;
+ }else if(message){
   const bar=terminalSession.status.parentElement;
-  btn(bar,'Войти',()=>request('logout'));
+  if(!bar.querySelector('.terminal-retry'))btn(bar,'Новый сеанс',()=>showTerminal(false),'terminal-retry');
  }
 }

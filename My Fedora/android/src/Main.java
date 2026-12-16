@@ -26,6 +26,14 @@ public class Main extends Activity {
     SharedPreferences prefs;
     ExecutorService pool=Executors.newFixedThreadPool(2);
     final ExecutorService unlockWorker=Executors.newSingleThreadExecutor();
+    final ExecutorService connectionWorker=Executors.newSingleThreadExecutor();
+    final Handler reconnectHandler=new Handler(Looper.getMainLooper());
+    final Runnable reconnectCheck=this::checkConnection;
+    String[] activeProfile;
+    byte[] activePassword;
+    boolean connecting,authBlocked;
+    int reconnectDelay=1000;
+    volatile String connectionState="connecting";
     String exportId;
     Access access;
     Library library;
@@ -69,7 +77,7 @@ public class Main extends Activity {
         web.loadUrl("https://myfedora.invalid/index.html");
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pdf",exportId);}
-    protected void onDestroy(){terminal.destroy();unlockWorker.shutdown();pool.shutdownNow();web.destroy();super.onDestroy();}
+    protected void onDestroy(){forgetConnection();logout();connectionWorker.shutdown();terminal.destroy();unlockWorker.shutdown();pool.shutdownNow();web.destroy();super.onDestroy();}
     void js(String s){runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript(s,null);});}
     void notice(String s){js("note("+JSONObject.quote(s)+")");}
     File page(String id)throws IOException{
@@ -155,6 +163,54 @@ public class Main extends Activity {
         com.jcraft.jsch.Session old=ssh;ssh=null;
         if(old!=null)old.disconnect();
     }
+    void rememberConnection(String address,String name,String pin,byte[] password){
+        forgetConnection();
+        activeProfile=new String[]{address,name,pin};
+        activePassword=password;
+    }
+    void forgetConnection(){
+        reconnectHandler.removeCallbacks(reconnectCheck);
+        if(activePassword!=null)Arrays.fill(activePassword,(byte)0);
+        activePassword=null;activeProfile=null;connecting=false;authBlocked=false;
+        reconnectDelay=1000;
+        connectionState="connecting";
+    }
+    void scheduleConnection(long delay){
+        reconnectHandler.removeCallbacks(reconnectCheck);
+        if(activeProfile!=null&&!isDestroyed())reconnectHandler.postDelayed(reconnectCheck,delay);
+    }
+    void connectionState(String state){
+        if(!state.equals(connectionState)){
+            connectionState=state;
+            js("connectionChanged("+JSONObject.quote(state)+")");
+        }
+    }
+    void checkConnection(){
+        if(!foreground||!access.enabled||activeProfile==null||connecting||authBlocked)return;
+        com.jcraft.jsch.Session current=ssh;
+        if(current!=null&&current.isConnected()){
+            connectionState("online");scheduleConnection(2500);return;
+        }
+        if(current!=null)logout();
+        connectionState("connecting");
+        connecting=true;
+        int ticket=access.attempt;
+        String[] profile=activeProfile;
+        byte[] password=activePassword.clone();
+        connectionWorker.execute(()->connect(profile[0],profile[1],profile[2],password,false,null,ticket));
+    }
+    void recoverConnection(com.jcraft.jsch.Session failed){
+        runOnUiThread(()->{
+            if(ssh==failed&&failed!=null)logout();
+            if(activeProfile!=null&&!authBlocked&&!connecting)scheduleConnection(0);
+        });
+    }
+    JSONObject disconnected(){
+        String state=connectionState;
+        return new JSONObject(java.util.Map.of("error",state.equals("credentials")
+            ?"Проверь пароль SSH в настройках":state.equals("hostkey")
+            ?"Отпечаток SSH изменился":"Ждём подключения к Фёдору","connection",state));
+    }
     protected void onStop(){
         super.onStop();foreground=false;
         if(scanner!=null)scanner.dismiss();
@@ -166,9 +222,9 @@ public class Main extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        frame.post(()->{if(foreground&&!isFinishing())access.promptOnResume();});
+        frame.post(()->{if(foreground&&!isFinishing()){access.promptOnResume();if(access.enabled)checkConnection();}});
     }
-    void lock(){access.lock();logout();js("lockUI()");}
+    void lock(){access.lock();forgetConnection();logout();js("lockUI()");}
     void connect(String address,String name,String pin,byte[] password,boolean enroll,char[] app,int ticket){
         com.jcraft.jsch.Session session=null;
         try{
@@ -193,30 +249,45 @@ public class Main extends Activity {
             session.setConfig("kex","ecdh-sha2-nistp256,ecdh-sha2-nistp384,diffie-hellman-group14-sha256");
             session.setConfig("StrictHostKeyChecking","yes");
             session.setConfig("PreferredAuthentications","password");
+            session.setServerAliveInterval(5000);
+            session.setServerAliveCountMax(2);
             session.setPassword(password);
             session.connect(12000);
             if(ticket!=access.attempt){session.disconnect();return;}
             if(app!=null)access.vault.save(address,name,pin,password,app);
             
             final com.jcraft.jsch.Session live=session;
+            byte[] profilePassword=app!=null?password.clone():null;
             byte[] secret=enroll?password.clone():null;
             runOnUiThread(()->{
-                if(isDestroyed()||!foreground||ticket!=access.attempt){live.disconnect();if(secret!=null)Arrays.fill(secret,(byte)0);return;}
+                if(isDestroyed()||!foreground||ticket!=access.attempt){live.disconnect();if(secret!=null)Arrays.fill(secret,(byte)0);if(profilePassword!=null)Arrays.fill(profilePassword,(byte)0);return;}
                 logout();ssh=live;
                 if(app!=null){
+                    rememberConnection(address,name,pin,profilePassword);
                     access.clearBio();
                     prefs.edit().remove("host").remove("user").remove("pin").apply();
                 }
-                if(enroll)access.biometric(secret);else if(access.enabled)js("connectionReady()");else access.opened();
+                connecting=false;reconnectDelay=1000;
+                connectionState("online");scheduleConnection(2500);
+                if(enroll)access.biometric(secret);
+                else if(!access.enabled)access.opened();
             });
         }catch(Exception e){
             if(session!=null)session.disconnect();
             String cause=String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
-            String msg=cause.contains("auth fail")?"Проверь пароль и имя пользователя.":cause.contains("hostkey")||cause.contains("host key")?"Отпечаток не совпадает. Проверь ноутбук.":"Нет подключения. Проверь адрес и сеть.";
+            boolean credentials=cause.contains("auth fail")||cause.contains("auth cancel");
+            boolean hostKey=cause.contains("hostkey")||cause.contains("host key");
+            String msg=credentials?"Проверь пароль и имя пользователя.":hostKey?"Отпечаток не совпадает. Проверь ноутбук.":"Нет подключения. Проверь адрес и сеть.";
             runOnUiThread(()->{
                 if(ticket!=access.attempt)return;
-                if(app==null&&foreground){if(!access.enabled)access.opened();notice(msg+" Доступен локальный архив.");}
-                else access.setupFailed(msg);
+                if(app!=null){access.setupFailed(msg);return;}
+                connecting=false;
+                authBlocked=credentials||hostKey;
+                connectionState(credentials?"credentials":hostKey?"hostkey":"offline");
+                if(!authBlocked){
+                    scheduleConnection(reconnectDelay);
+                    reconnectDelay=Math.min(15000,reconnectDelay*2);
+                }
             });
         }finally{Arrays.fill(password,(byte)0);if(app!=null)Arrays.fill(app,(char)0);}
     }
@@ -224,17 +295,26 @@ public class Main extends Activity {
     protected void onStart(){super.onStart();foreground=true;}
     String remote(JSONObject q)throws Exception{
         com.jcraft.jsch.Session session=ssh;
-        if(session==null||!session.isConnected())return new JSONObject().put("error","Сначала войди по SSH").toString();
-        com.jcraft.jsch.ChannelExec ch=(com.jcraft.jsch.ChannelExec)session.openChannel("exec");
+        if(session==null||!session.isConnected()){
+            if(session!=null)recoverConnection(session);
+            return disconnected().toString();
+        }
+        com.jcraft.jsch.ChannelExec ch=null;
         try{
+            ch=(com.jcraft.jsch.ChannelExec)session.openChannel("exec");
             ch.setCommand("python3 -B \"$HOME/My Fedora/linux/bridge.py\"");
             ch.setInputStream(new ByteArrayInputStream((q.toString()+"\n").getBytes("UTF-8")));
             InputStream in=ch.getInputStream();ch.connect(8000);
             String line=new BufferedReader(new InputStreamReader(in,"UTF-8")).readLine();
+            if(line==null&&!session.isConnected()){recoverConnection(session);return disconnected().toString();}
+            if(line==null)return new JSONObject().put("error","Фёдор не вернул ответ. Проверь linux/bridge.py.").toString();
             return new JSONObject(line).toString();
-        }finally{ch.disconnect();}
+        }catch(com.jcraft.jsch.JSchException e){
+            recoverConnection(session);return disconnected().toString();
+        }finally{if(ch!=null)ch.disconnect();}
     }
     class Bridge {
+        @JavascriptInterface public String connectionStatus(){return connectionState;}
         @JavascriptInterface public void terminalOpen(int id,int cols,int rows,boolean opencode){
             if(access.enabled)terminal.open(id,cols,rows,opencode);
         }

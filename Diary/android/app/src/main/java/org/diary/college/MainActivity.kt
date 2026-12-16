@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -32,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -228,7 +231,7 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
                         )
                     }
                 ) {
-                    NavHost(nav, "home", Modifier.fillMaxSize(), enterTransition = { fadeIn() },
+                    NavHost(nav, "home", Modifier.fillMaxSize().edgeSwipeBack(route != "home") { nav.popBackStack() }, enterTransition = { fadeIn() },
                         exitTransition = { fadeOut() }, popEnterTransition = { fadeIn() }, popExitTransition = { fadeOut() }) {
                         composable("home") { Dashboard(model) { nav.navigate("lesson/$it") } }
                         composable("schedule") { ScheduleScreen(model) { nav.navigate("lesson/$it") } }
@@ -294,6 +297,32 @@ private fun DiaryShell(model: DiaryModel, snackbar: SnackbarHostState) {
             }
         }
     }
+}
+
+private fun Modifier.edgeSwipeBack(enabled: Boolean, onBack: () -> Unit): Modifier = pointerInput(enabled, onBack) {
+    if (!enabled) return@pointerInput
+    val edgeWidth = 32.dp.toPx()
+    val swipeDistance = 88.dp.toPx()
+    var startedAtEdge = false
+    var distance = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { point ->
+            startedAtEdge = point.x <= edgeWidth
+            distance = 0f
+        },
+        onHorizontalDrag = { change, dragAmount ->
+            if (startedAtEdge && dragAmount > 0) {
+                distance += dragAmount
+                if (distance >= swipeDistance) {
+                    startedAtEdge = false
+                    change.consume()
+                    onBack()
+                }
+            }
+        },
+        onDragEnd = { startedAtEdge = false },
+        onDragCancel = { startedAtEdge = false }
+    )
 }
 
 @Composable

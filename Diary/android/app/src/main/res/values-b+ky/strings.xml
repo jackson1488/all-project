@@ -85,4 +85,5 @@
     <string name="export_complete">PDF сакталды</string>
     <string name="export_failed">PDF сактоо мүмкүн болбоду</string>
     <string name="pdf_page">Бет %1$d</string>
+    <string name="final_grade">Жыйынтык</string>
 </resources>

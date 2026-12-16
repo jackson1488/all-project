@@ -27,9 +27,8 @@ import java.time.format.DateTimeFormatter
 internal fun lessonDay(lesson: JSONObject): LocalDate? =
     runCatching { Instant.parse(lesson.text("starts_at")).atZone(COLLEGE_ZONE).toLocalDate() }.getOrNull()
 
-private data class SelectedCell(val student: JSONObject, val lesson: JSONObject)
-private val StudentWidth = 132.dp
-private val LessonWidth = 59.dp
+private val StudentWidth = 146.dp
+private val LessonWidth = 60.dp
 
 @Composable
 fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) -> Unit) {
@@ -38,7 +37,6 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
     }
     var monthKey by rememberSaveable(groupId) { mutableStateOf(YearMonth.now(COLLEGE_ZONE).toString()) }
     var assignmentId by rememberSaveable(groupId) { mutableStateOf("") }
-    var selected by remember { mutableStateOf<SelectedCell?>(null) }
     val month = YearMonth.parse(monthKey)
     val locale = LocalConfiguration.current.locales[0]
     val active = assignments.find { it.id() == assignmentId } ?: assignments.firstOrNull()
@@ -53,14 +51,23 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
     val monthTitle = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale))
     val subjectTitle = if (active == null) "" else model.subject(active)
     val absentLabel = stringResource(R.string.absent)
+    val averageHeader = stringResource(R.string.average)
+    val finalHeader = stringResource(R.string.final_grade)
     val exportHeaders = listOf(stringResource(R.string.student)) +
-        lessons.map { lessonDay(it)?.format(dayFormat).orEmpty() }
+        lessons.mapIndexed { index, lesson -> "${index + 1} · ${lessonDay(lesson)?.format(dayFormat).orEmpty()}" } +
+        listOf(averageHeader, finalHeader)
     val exportRows = students.map { student ->
+        val grades = lessons.mapNotNull { lesson ->
+            marks[lesson.id() to student.id()]?.takeUnless { it.text("attendance") == "absent" }
+                ?.text("grade")?.toIntOrNull()
+        }
+        val average = if (grades.isEmpty()) "" else formatAverage(grades, locale)
+        val result = grades.takeIf { it.isNotEmpty() }?.average()
+            ?.let { kotlin.math.round(it).toInt().toString() }.orEmpty()
         listOf(student.text("name")) + lessons.map { lesson ->
             val mark = marks[lesson.id() to student.id()]
-            if (mark?.text("attendance") == "absent") absentLabel
-            else mark?.text("grade")?.ifBlank { "—" } ?: "—"
-        }
+            if (mark?.text("attendance") == "absent") absentLabel else mark?.text("grade").orEmpty()
+        } + listOf(average, result)
     }
 
     Feed {
@@ -102,45 +109,137 @@ fun TeachingJournal(model: DiaryModel, groupId: String, openStudent: (String) ->
         } else {
             item {
                 JournalRow(stringResource(R.string.student), horizontal) {
-                    lessons.forEach { lesson ->
+                    lessons.forEachIndexed { index, lesson ->
                         Box(Modifier.width(LessonWidth).padding(6.dp), contentAlignment = Alignment.Center) {
-                            Text(lessonDay(lesson)?.format(dayFormat).orEmpty(), style = MaterialTheme.typography.labelMedium)
+                            Text("${index + 1}\n${lessonDay(lesson)?.format(dayFormat).orEmpty()}",
+                                style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                         }
                     }
+                    HeaderJournalCell(averageHeader)
+                    HeaderJournalCell(finalHeader)
                 }
             }
             items(students, key = { it.id() }) { student ->
+                val grades = lessons.mapNotNull { lesson ->
+                    marks[lesson.id() to student.id()]?.takeUnless { it.text("attendance") == "absent" }
+                        ?.text("grade")?.toIntOrNull()
+                }
                 JournalRow(student.text("name"), horizontal, onName = { openStudent(student.id()) }) {
                     lessons.forEach { lesson ->
                         val mark = marks[lesson.id() to student.id()]
                         val absent = mark?.text("attendance") == "absent"
                         val grade = mark?.text("grade").orEmpty()
-                        val value = if (absent) stringResource(R.string.absent) else grade.ifBlank { "—" }
-                        val enabled = model.online && !model.busy
-                        Surface(
-                            Modifier.width(LessonWidth).heightIn(min = 43.dp).padding(3.dp).clickable(enabled = enabled) {
-                                selected = SelectedCell(student, lesson)
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            color = when {
-                                absent -> MaterialTheme.colorScheme.errorContainer
-                                grade.isNotEmpty() -> MaterialTheme.colorScheme.primaryContainer
-                                else -> MaterialTheme.colorScheme.surface
-                            }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) { Text(value) }
-                        }
+                        val value = if (absent) stringResource(R.string.absent) else grade
+                        JournalGradeCell(
+                            model = model,
+                            groupId = groupId,
+                            student = student,
+                            lesson = lesson,
+                            mark = mark,
+                            value = value,
+                            enabled = model.online && !model.busy,
+                            isAbsent = absent,
+                            graded = grade.isNotEmpty()
+                        )
                     }
+                    JournalDataCell(if (grades.isEmpty()) "" else formatAverage(grades, locale))
+                    JournalDataCell(grades.takeIf { it.isNotEmpty() }?.average()
+                        ?.let { kotlin.math.round(it).toInt().toString() }.orEmpty())
                 }
             }
         }
     }
-    selected?.let { (student, lesson) ->
-        MarkEditor(student.text("name"), marks[lesson.id() to student.id()], model.busy, { selected = null }) { grade, attendance ->
-            model.modify("marks", "POST", obj("lesson_id" to lesson.id(), "group_id" to groupId,
-                "student_id" to student.id(), "grade" to grade, "attendance" to attendance)) { selected = null }
+}
+
+private fun formatAverage(grades: List<Int>, locale: java.util.Locale): String =
+    java.text.NumberFormat.getNumberInstance(locale).apply {
+        maximumFractionDigits = 2
+    }.format(grades.average())
+
+@Composable
+private fun HeaderJournalCell(value: String) {
+    Box(Modifier.width(58.dp).padding(4.dp), contentAlignment = Alignment.Center) {
+        Text(value, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun JournalDataCell(value: String) {
+    Surface(
+        Modifier.width(58.dp).heightIn(min = 43.dp).padding(3.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.secondaryContainer
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(value, style = MaterialTheme.typography.labelMedium)
         }
     }
+}
+
+@Composable
+private fun JournalGradeCell(
+    model: DiaryModel,
+    groupId: String,
+    student: JSONObject,
+    lesson: JSONObject,
+    mark: JSONObject?,
+    value: String,
+    enabled: Boolean,
+    isAbsent: Boolean,
+    graded: Boolean
+) {
+    val absentLabel = stringResource(R.string.absent)
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            Modifier.width(LessonWidth).heightIn(min = 43.dp).padding(3.dp).clickable(enabled = enabled) {
+                expanded = true
+            },
+            shape = MaterialTheme.shapes.small,
+            color = when {
+                isAbsent -> MaterialTheme.colorScheme.errorContainer
+                graded -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surface
+            }
+        ) {
+            Box(contentAlignment = Alignment.Center) { Text(value) }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text(absentLabel) }, onClick = {
+                saveJournalMark(model, groupId, student, lesson, mark, "absent")
+                expanded = false
+            })
+            listOf("2", "3", "4", "5").forEach { grade ->
+                DropdownMenuItem(text = { Text(grade) }, onClick = {
+                    saveJournalMark(model, groupId, student, lesson, mark, grade)
+                    expanded = false
+                })
+            }
+        }
+    }
+}
+
+private fun saveJournalMark(
+    model: DiaryModel,
+    groupId: String,
+    student: JSONObject,
+    lesson: JSONObject,
+    original: JSONObject?,
+    selected: String
+) {
+    val current = if (original?.text("attendance") == "absent") "absent" else original?.text("grade").orEmpty()
+    val value = if (current == selected) "" else selected
+    model.modify("marks", "POST", obj(
+        "lesson_id" to lesson.id(),
+        "group_id" to groupId,
+        "student_id" to student.id(),
+        "grade" to value.toIntOrNull(),
+        "attendance" to when {
+            value == "absent" -> "absent"
+            value.isNotEmpty() -> "present"
+            else -> null
+        }
+    ))
 }
 
 @Composable

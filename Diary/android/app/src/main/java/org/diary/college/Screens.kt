@@ -1,6 +1,7 @@
 package org.diary.college
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,7 @@ import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -89,10 +91,11 @@ internal fun CardRow(title: String, detail: String = "", click: (() -> Unit)? = 
 }
 
 @Composable
-internal fun Feed(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun Feed(verticalSpacing: androidx.compose.ui.unit.Dp = 10.dp,
+                  content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp,
         top = LocalDiaryTopInset.current + 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing), content = content)
 }
 
 @Composable
@@ -334,84 +337,127 @@ internal fun MarkEditor(name: String, original: JSONObject?, busy: Boolean, clos
 
 @Composable
 fun MarksOverview(model: DiaryModel, student: String) {
-    val marks = model.rows("marks").filter { it.text("student_id") == student }
-    val lessons = model.rows("lessons").associateBy { it.id() }
-    val orderedMarks = marks.sortedByDescending { lessons[it.text("lesson_id")]?.text("starts_at") }
-    val studentName = model.row("students", student)?.text("name").orEmpty()
+    val groupId = model.row("students", student)?.text("group_id").orEmpty()
+    val currentMonth = YearMonth.now(COLLEGE_ZONE)
+    val firstMonth = currentMonth.minusMonths(5)
+    val startDate = firstMonth.atDay(1)
+    val endDate = currentMonth.plusMonths(1).atDay(1)
+    val assignments = model.rows("assignments").filter {
+        it.text("group_id") == groupId && it.optBoolean("active", true)
+    }.associateBy { it.id() }
+    val lessons = model.rows("lessons").filter { lesson ->
+        lesson.text("assignment_id") in assignments &&
+            lessonDay(lesson)?.let { !it.isBefore(startDate) && it.isBefore(endDate) } == true
+    }.sortedBy { it.text("starts_at") }
+    val lessonIds = lessons.map { it.id() }.toSet()
+    val marks = model.rows("marks").filter {
+        it.text("student_id") == student && it.text("lesson_id") in lessonIds
+    }
+    val marksByLesson = marks.associateBy { it.text("lesson_id") }
+    val subjectAssignments = assignments.values.filter { assignment ->
+        lessons.any { it.text("assignment_id") == assignment.id() }
+    }.sortedBy { model.row("subjects", it.text("subject_id"))?.text("code").orEmpty() }
     val locale = LocalConfiguration.current.locales[0]
     val language = locale.language
-    val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    val dateFormat = DateTimeFormatter.ofPattern("dd.MM", locale)
+    val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", locale)
+    val periodLabel = "${firstMonth.format(monthFormat)} — ${currentMonth.format(monthFormat)}"
     val absentLabel = stringResource(R.string.absent)
-    val presentLabel = stringResource(R.string.present)
-    val unmarkedLabel = stringResource(R.string.unmarked)
     val gradeLabel = stringResource(R.string.grade)
-    val headers = listOf(
-        stringResource(R.string.subject),
-        stringResource(R.string.date),
-        stringResource(R.string.grade),
-        stringResource(R.string.attendance)
-    )
-    val exportRows = orderedMarks.map { mark ->
-        val lesson = lessons[mark.text("lesson_id")]
-        val attendance = when (mark.text("attendance")) {
-            "present" -> presentLabel
-            "absent" -> absentLabel
-            else -> unmarkedLabel
+    val averageLabel = stringResource(R.string.average)
+    val finalLabel = stringResource(R.string.final_grade)
+    val headers = listOf(stringResource(R.string.subject)) +
+        lessons.mapIndexed { index, lesson ->
+            "${index + 1} · ${lessonDay(lesson)?.format(dateFormat).orEmpty()}"
+        } + listOf(averageLabel, finalLabel)
+    val rows = subjectAssignments.mapIndexed { index, assignment ->
+        val subject = model.row("subjects", assignment.text("subject_id"))
+        val subjectName = subject?.text("name_$language")?.ifBlank { subject.text("name_en") }
+            .orEmpty().ifBlank { gradeLabel }
+        val subjectLessons = lessons.filter { it.text("assignment_id") == assignment.id() }
+        val grades = subjectLessons.mapNotNull { lesson ->
+            marksByLesson[lesson.id()]?.takeUnless { it.text("attendance") == "absent" }
+                ?.text("grade")?.toIntOrNull()
         }
-        listOf(
-            model.row("subjects", lesson?.let(model::assignment)?.text("subject_id").orEmpty())
-                ?.let { it.text("name_$language").ifBlank { it.text("name_en") } }
-                .orEmpty().ifBlank { gradeLabel },
-            lesson?.let { lessonDay(it)?.format(dateFormat) }.orEmpty(),
-            mark.text("grade").ifBlank { "—" },
-            attendance
-        )
+        val average = if (grades.isEmpty()) "" else NumberFormat.getNumberInstance(locale).apply {
+            maximumFractionDigits = 2
+        }.format(grades.average())
+        val result = grades.takeIf { it.isNotEmpty() }?.average()
+            ?.let { kotlin.math.round(it).toInt().toString() }.orEmpty()
+        val cells = lessons.map { lesson ->
+            if (lesson.text("assignment_id") != assignment.id()) ""
+            else {
+                val mark = marksByLesson[lesson.id()]
+                if (mark?.text("attendance") == "absent") absentLabel else mark?.text("grade").orEmpty()
+            }
+        }
+        listOf("${index + 1}. $subjectName") + cells + listOf(average, result)
     }
     val horizontal = rememberScrollState()
-    Feed {
+    Feed(verticalSpacing = 2.dp) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    SectionTitle(studentName.ifBlank { stringResource(R.string.grades) })
-                }
+                Text(periodLabel, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 JournalPdfExportButton(
                     model = model,
-                    fileName = "${studentName}_grades",
+                    fileName = "grades_${firstMonth}_$currentMonth",
                     title = stringResource(R.string.grades),
-                    subtitle = studentName,
+                    subtitle = periodLabel,
                     headers = headers,
-                    rows = exportRows,
-                    enabled = orderedMarks.isNotEmpty()
+                    rows = rows,
+                    enabled = lessons.isNotEmpty() && rows.isNotEmpty()
                 )
             }
         }
         item { Summary(marks) }
-        if (marks.isEmpty()) item { Empty() }
-        else item {
-            Row(Modifier.fillMaxWidth().horizontalScroll(horizontal),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                GradeTableCell(headers[0], 168.dp, header = true)
-                GradeTableCell(headers[1], 132.dp, header = true)
-                GradeTableCell(headers[2], 82.dp, header = true)
-                GradeTableCell(headers[3], 142.dp, header = true)
+        if (lessons.isEmpty() || rows.isEmpty()) item { Empty() }
+        else {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    GradeTableCell(headers.first(), 166.dp, header = true)
+                    Row(Modifier.weight(1f).horizontalScroll(horizontal)) {
+                        lessons.forEachIndexed { index, lesson ->
+                            GradeTableCell("${index + 1}\n${lessonDay(lesson)?.format(dateFormat).orEmpty()}",
+                                58.dp, header = true)
+                        }
+                        GradeTableCell(averageLabel, 62.dp, header = true)
+                        GradeTableCell(finalLabel, 54.dp, header = true)
+                    }
+                }
             }
-        }
-        items(orderedMarks, key = { "${it.text("lesson_id")}:${it.text("student_id")}" }) { mark ->
-            val lesson = lessons[mark.text("lesson_id")]
-            val attendance = when (mark.text("attendance")) {
-                "present" -> presentLabel
-                "absent" -> absentLabel
-                else -> unmarkedLabel
-            }
-            Row(Modifier.fillMaxWidth().horizontalScroll(horizontal),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                GradeTableCell(
-                    model.subject(lesson?.let(model::assignment)).ifBlank { stringResource(R.string.grade) },
-                    168.dp
-                )
-                GradeTableCell(lesson?.let { lessonDay(it)?.format(dateFormat) }.orEmpty(), 132.dp)
-                GradeTableCell(mark.text("grade").ifBlank { "—" }, 82.dp)
-                GradeTableCell(attendance, 142.dp)
+            subjectAssignments.forEachIndexed { index, assignment ->
+                val subject = model.row("subjects", assignment.text("subject_id"))
+                val title = subject?.text("name_$language")?.ifBlank { subject.text("name_en") }
+                    .orEmpty().ifBlank { gradeLabel }
+                val grades = lessons.asSequence()
+                    .filter { it.text("assignment_id") == assignment.id() }
+                    .mapNotNull { lesson ->
+                        marksByLesson[lesson.id()]?.takeUnless { it.text("attendance") == "absent" }
+                            ?.text("grade")?.toIntOrNull()
+                    }.toList()
+                val average = if (grades.isEmpty()) "" else NumberFormat.getNumberInstance(locale).apply {
+                    maximumFractionDigits = 2
+                }.format(grades.average())
+                val result = grades.takeIf { it.isNotEmpty() }?.average()
+                    ?.let { kotlin.math.round(it).toInt().toString() }.orEmpty()
+                item(key = "subject:${assignment.id()}") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        GradeTableCell("${index + 1}. $title", 166.dp)
+                        Row(Modifier.weight(1f).horizontalScroll(horizontal)) {
+                            lessons.forEach { lesson ->
+                                val mark = if (lesson.text("assignment_id") == assignment.id())
+                                    marksByLesson[lesson.id()] else null
+                                GradeTableCell(
+                                    if (mark?.text("attendance") == "absent") absentLabel else mark?.text("grade").orEmpty(),
+                                    58.dp
+                                )
+                            }
+                            GradeTableCell(average, 62.dp)
+                            GradeTableCell(result, 54.dp)
+                        }
+                    }
+                }
             }
         }
     }
@@ -419,11 +465,12 @@ fun MarksOverview(model: DiaryModel, student: String) {
 
 @Composable
 private fun GradeTableCell(text: String, width: androidx.compose.ui.unit.Dp, header: Boolean = false) {
+    val shape = MaterialTheme.shapes.extraSmall
     Surface(
-        modifier = Modifier.width(width).heightIn(min = 46.dp),
+        modifier = Modifier.width(width).heightIn(min = 40.dp).border(.5.dp, MaterialTheme.colorScheme.outlineVariant, shape),
         color = if (header) MaterialTheme.colorScheme.secondaryContainer
             else MaterialTheme.colorScheme.surfaceContainer,
-        shape = MaterialTheme.shapes.small
+        shape = shape
     ) {
         Box(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
             Text(

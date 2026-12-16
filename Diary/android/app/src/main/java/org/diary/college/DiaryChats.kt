@@ -3,10 +3,12 @@ package org.diary.college
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
@@ -18,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 
@@ -42,17 +45,48 @@ fun ContactsScreen(model: DiaryModel, openDirect: (String, String) -> Unit, open
         if (rooms) {
             if (groups.isEmpty()) item { Empty() }
             items(groups, key = { it.id() }) { room ->
-                CardRow(room.groupTitle(), stringResource(R.string.group_room), click = { openGroup(room.id()) })
+                MessageListRow(room.groupTitle(), stringResource(R.string.group_room)) { openGroup(room.id()) }
             }
         } else {
             if (contacts.isEmpty()) item { Empty() }
             items(contacts, key = { it.id() }) { contact ->
-                CardRow(contact.text("name"), model.group(studentGroups[contact.id()].orEmpty()),
-                    click = if (model.online) ({
-                        model.openChat(contact.id()) { openDirect(it, contact.id()) }
-                    }) else null)
+                MessageListRow(contact.text("name"), model.group(studentGroups[contact.id()].orEmpty()),
+                    enabled = model.online) {
+                    model.openChat(contact.id()) { openDirect(it, contact.id()) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun MessageListRow(title: String, subtitle: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(42.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(title.firstOrNull()?.uppercase() ?: "•", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f), thickness = .5.dp)
     }
 }
 

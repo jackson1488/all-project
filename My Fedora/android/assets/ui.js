@@ -1,14 +1,14 @@
 'use strict';
 const $=s=>document.querySelector(s), main=$('main'), nav=$('nav');
 const paths={
- gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+ gear:'M9 3l1-2h4l1 2 2 1 2-1 3 4-2 2v5l2 2-3 4-2-1-2 1-1 3h-4l-1-3-2-1-2 1-3-4 2-2V9L2 7l3-4 2 1z M16 12a4 4 0 1 1-8 0.4.5 0 1 1 8 0',
  code:'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
  desktop:'M2 4h20v13H2z M12 17v4 M7 21h10',
  route:'M5 6v12M5 12c10 0 5-6 14-6M5 12c10 0 5 6 14 6 M16 3l3 3-3 3 M16 15l3 3-3 3',
  shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6z M8 12l3 3 5-6',
  home:'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
  chat:'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5',
- camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+ camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0.4.5 0 1 1 8 0',
  files:'M2 5h8l2 3h10v12H2z M3 11h18',
  apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  link:'M9 15l6-6 M7 12l-2 2a4 4 0 0 0 6 6l3-3 M17 12l2-2a4 4 0 0 0-6-6l-3 3',
@@ -77,7 +77,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.4.4');
+ el('small',main,'My Fedora  ·  0.4.5');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});

@@ -24,6 +24,7 @@ public class Main extends Activity {
     File pages;
     SharedPreferences prefs;
     ExecutorService pool=Executors.newFixedThreadPool(2);
+    final ExecutorService unlockWorker=Executors.newSingleThreadExecutor();
     String exportId;
     Access access;
     Library library;
@@ -67,7 +68,7 @@ public class Main extends Activity {
         web.loadUrl("https://myfedora.invalid/index.html");
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pdf",exportId);}
-    protected void onDestroy(){pool.shutdownNow();web.destroy();super.onDestroy();}
+    protected void onDestroy(){unlockWorker.shutdown();pool.shutdownNow();web.destroy();super.onDestroy();}
     void js(String s){runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript(s,null);});}
     void notice(String s){js("note("+JSONObject.quote(s)+")");}
     File page(String id)throws IOException{

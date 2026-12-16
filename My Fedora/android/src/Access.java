@@ -21,7 +21,8 @@ final class Access {
     final EditText host,user,pin,password,legacy;
     final Vault vault;
     final LinearLayout setupForm,keypad;
-    final View spacer;
+    final View spacer,topSpace;
+    int pinLength;
     boolean autoPrompted;
     final TextView hint,heading;
     final CodeDots dots;
@@ -64,18 +65,25 @@ final class Access {
         b.setBackground(bg(0xffc9a7ff,26));b.setTextColor(0xff230e40);b.setMinHeight(d(52));return b;
     }
     Access(Main activity,FrameLayout root){
-        a=activity;vault=new Vault(a.library.db);gate=new ScrollView(a);gate.setFillViewport(true);gate.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{0xff140d20,0xff100d19,0xff25133b}));
+        a=activity;vault=new Vault(a.library.db);gate=new ScrollView(a);gate.setFillViewport(true);
+        GradientDrawable background=new GradientDrawable();
+        background.setColors(new int[]{0xff27163b,0xff140a21,0xff07050b});
+        background.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        background.setGradientCenter(.51f,.35f);
+        background.setGradientRadius(d(365));
+        gate.setBackground(background);
         stack=new LinearLayout(a);stack.setOrientation(LinearLayout.VERTICAL);stack.setPadding(d(12),d(33),d(12),d(20));
         gate.addView(stack);root.addView(gate);
+        topSpace=new View(a);
+        stack.addView(topSpace,new LinearLayout.LayoutParams(1,0,.55f));
         ImageView icon=new ImageView(a);
         icon.setImageDrawable(a.getApplicationInfo().loadIcon(a.getPackageManager()));
         icon.setBackground(bg(0xff382256,22));icon.setClipToOutline(true);
-        LinearLayout.LayoutParams image=new LinearLayout.LayoutParams(d(86),d(86));
-        image.gravity=Gravity.CENTER_HORIZONTAL;image.bottomMargin=d(10);stack.addView(icon,image);
+        LinearLayout.LayoutParams image=new LinearLayout.LayoutParams(d(72),d(72));
+        image.gravity=Gravity.CENTER_HORIZONTAL;image.bottomMargin=d(13);stack.addView(icon,image);
         TextView brand=text("My Fedora",24,Color.WHITE,0);
         brand.setGravity(Gravity.CENTER);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        heading=text("Введите пароль",19,0xffdec9f5,12);
+        heading=text("Введите код-пароль",21,Color.WHITE,16);
         heading.setGravity(Gravity.CENTER);
         hint=text("",14,0xffc4b6dc,8);hint.setGravity(Gravity.CENTER);
         setupForm=add(new LinearLayout(a),0);setupForm.setOrientation(LinearLayout.VERTICAL);
@@ -89,10 +97,12 @@ final class Access {
             if(old.length>0)localLogin(old);
         });
         spacer=new View(a);
-        stack.addView(spacer,new LinearLayout.LayoutParams(1,0,1));
+        stack.addView(spacer,new LinearLayout.LayoutParams(1,0,.45f));
         dots=add(new CodeDots(a),8);
         keypad=add(new LinearLayout(a),2);keypad.setOrientation(LinearLayout.VERTICAL);
-        keypad.setPadding(0,0,0,d(13));
+        keypad.setPadding(0,0,0,d(23));
+        android.content.res.Configuration layout=a.getResources().getConfiguration();
+        int diameter=Math.max(54,Math.min(86,Math.min((layout.screenWidthDp-70)/3,(layout.screenHeightDp-270)/4)));
 
         String[] labels={"1","2","3","4","5","6","7","8","9","⌫","0","✓"};
         for(int row=0;row<4;row++){
@@ -105,8 +115,8 @@ final class Access {
                 android.graphics.drawable.RippleDrawable ripple=new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x559d65ed),matteKey(false),null);
                 key.setBackground(ripple);
-                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,d(84),1);
-                size.setMargins(d(4),d(4),d(4),d(4));line.addView(key,size);
+                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(d(diameter),d(diameter));
+                size.setMargins(d(9),d(6),d(9),d(6));line.addView(key,size);
                 keys[k]=key;key.setOnClickListener(v->press(k));
                 if(k==9)key.setContentDescription("Стереть цифру");
             }
@@ -117,9 +127,10 @@ final class Access {
         lock();
     }
     GradientDrawable matteKey(boolean highlighted){
-        int[] colors=highlighted?new int[]{0xff543473,0xff38264c}:new int[]{0xff392b4a,0xff261d34};
-        GradientDrawable fill=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);
-        fill.setCornerRadius(d(30));
+        GradientDrawable fill=new GradientDrawable();
+        fill.setShape(GradientDrawable.OVAL);
+        fill.setColor(highlighted?0xffa14aeb:0xff16111e);
+        if(!highlighted)fill.setStroke(d(1),0xff463258);
         return fill;
     }
     EditText profileField(String label,String key){
@@ -173,17 +184,24 @@ final class Access {
         }else digits.append(key==10?'0':(char)('1'+key));
         hint.setText("");
         dots.setCount(digits.length());
-        if(digits.length()==vault.codeLength()){
-            if(stage==0)localLogin(takeDigits());
-            else if(stage==4)verifyForBio(takeDigits());
+        if(digits.length()==pinLength){
+            if(stage==0)localLogin(copyDigits());
+            else if(stage==4)verifyForBio(copyDigits());
         }
     }
+    char[] copyDigits(){
+        char[] code=new char[digits.length()];
+        digits.getChars(0,code.length,code,0);
+        return code;
+    }
     char[] takeDigits(){
-        char[] code=new char[digits.length()];digits.getChars(0,code.length,code,0);clearDigits();return code;
+        char[] code=copyDigits();
+        clearDigits();
+        return code;
     }
     void localLogin(char[] code){
         int ticket=++attempt;busy(true);
-        a.pool.execute(()->{
+        a.unlockWorker.execute(()->{
             try{
                 String[] profile=vault.profile();
                 byte[] pass=vault.open(code,profile);
@@ -203,9 +221,11 @@ final class Access {
     }
     void show(int screen){
         stage=screen;clearDigits();hint.setText("");
-        boolean old=screen==0&&vault.codeLength()==0;
+        pinLength=vault.codeLength();
+        boolean old=screen==0&&pinLength==0;
         boolean code=screen!=1&&!old;
-        spacer.setVisibility(screen==1?View.GONE:View.VISIBLE);
+        spacer.setVisibility(code?View.VISIBLE:View.GONE);
+        topSpace.setVisibility(code?View.VISIBLE:View.GONE);
         setupForm.setVisibility(screen==1?View.VISIBLE:View.GONE);
         next.setVisibility(screen==1?View.VISIBLE:View.GONE);
         dots.setVisibility(code?View.VISIBLE:View.GONE);
@@ -213,7 +233,7 @@ final class Access {
         legacy.setVisibility(old?View.VISIBLE:View.GONE);
         legacySubmit.setVisibility(old?View.VISIBLE:View.GONE);
         back.setVisibility((screen>=2)||(screen==1&&vault.profile()!=null)?View.VISIBLE:View.GONE);
-        heading.setText(new String[]{"Введите пароль","Фёдор","Создайте код","Повторите код","Введите пароль"}[screen]);
+        heading.setText(new String[]{"Введите код-пароль","Фёдор","Создайте код-пароль","Повторите код-пароль","Введите код-пароль"}[screen]);
         if(screen==1)hint.setText("Настройка SSH");
         if(screen==4)hint.setText("Подтвердите код, чтобы включить отпечаток.");
         Button right=(Button)keys[11];
@@ -231,7 +251,7 @@ final class Access {
         next.setEnabled(!state);back.setEnabled(!state);legacySubmit.setEnabled(!state);
         for(View key:keys)if(key!=null)key.setEnabled(!state);
     }
-    void error(String message){busy(false);hint.setText(message);}
+    void error(String message){clearDigits();busy(false);hint.setText(message);}
     void lock(){
         enabled=false;attempt++;autoPrompted=false;if(signal!=null)signal.cancel();
         a.protectScreen(true);
@@ -256,7 +276,7 @@ final class Access {
     void verifyForBio(char[] code){
         int ticket=++attempt;
         busy(true);
-        a.pool.execute(()->{
+        a.unlockWorker.execute(()->{
             try{
                 byte[] secret=vault.open(code,vault.profile());
                 a.runOnUiThread(()->{
@@ -277,7 +297,7 @@ final class Access {
     void setupFailed(String message){show(1);error(message);}
     void opened(){
         if(!a.foreground)return;
-        enabled=true;busy(false);gate.setVisibility(View.GONE);a.web.setVisibility(View.VISIBLE);a.protectScreen(false);
+        clearDigits();enabled=true;busy(false);gate.setVisibility(View.GONE);a.web.setVisibility(View.VISIBLE);a.protectScreen(false);
         ((android.view.inputmethod.InputMethodManager)a.getSystemService("input_method")).hideSoftInputFromWindow(gate.getWindowToken(),0);
         a.js("loggedIn()");
         if(a.pending!=null){a.js("showScan('"+a.pending+"')");a.pending=null;}

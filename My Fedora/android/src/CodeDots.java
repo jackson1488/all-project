@@ -14,7 +14,7 @@ final class CodeDots extends View {
     CodeDots(Context context){
         super(context);
         density=getResources().getDisplayMetrics().density;
-        fill.setColor(0xffdec6ff);
+        fill.setColor(0xffad59fa);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
@@ -39,7 +39,7 @@ final class CodeDots extends View {
             float x=(getWidth()-(length-1)*spacing)/2;
             float y=(18+row*20)*density;
             for(int digit=0;digit<length;digit++){
-                canvas.drawCircle(x+digit*spacing,y,5*density,fill);
+                canvas.drawCircle(x+digit*spacing,y,5.5f*density,fill);
             }
         }
     }

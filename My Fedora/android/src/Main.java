@@ -27,7 +27,11 @@ public class Main extends Activity {
     private long rustdeskExpiry;
 
     private Intent rustdeskIntent(String peer){
-        return new Intent(Intent.ACTION_VIEW,Uri.parse("rustdesk://connect/"+peer)).setPackage("com.carriez.flutter_hbb");
+        Uri uri=new Uri.Builder().scheme("rustdesk").authority("connect").appendPath(peer).build();
+        return new Intent(Intent.ACTION_VIEW,uri)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .setPackage("com.carriez.flutter_hbb")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
     synchronized String issueRustdeskTicket(String peer){
         rustdeskTicket=UUID.randomUUID().toString();
@@ -253,6 +257,10 @@ public class Main extends Activity {
         if(!foreground||!access.enabled||activeProfile==null||connecting||authBlocked)return;
         com.jcraft.jsch.Session current=ssh;
         if(current!=null&&current.isConnected()){
+            if(!viaRelay&&activeProfile!=null&&access.vault.relay(activeProfile[2])!=null){
+                reconnectNow();
+                return;
+            }
             connectionState(viaRelay?"relayed":"online");scheduleConnection(2500);return;
         }
         if(current!=null)dropFedora();
@@ -309,30 +317,22 @@ public class Main extends Activity {
                 public com.jcraft.jsch.HostKey[] getHostKey(){return new com.jcraft.jsch.HostKey[0];}
                 public com.jcraft.jsch.HostKey[] getHostKey(String h,String t){return getHostKey();}
             });
-            JSONObject relayJson=app==null?access.vault.relay(pin):null;
-            boolean connectedThroughRelay=false;
-            try{
-                session=configuredSession(client,name,address,password);
-                session.connect(relayJson==null?12000:2400);
-            }catch(com.jcraft.jsch.JSchException failure){
-                if(session!=null)session.disconnect();
-                String detail=String.valueOf(failure.getMessage()).toLowerCase(Locale.ROOT);
-                if(relayJson==null||detail.contains("auth")||detail.contains("hostkey")||detail.contains("host key"))
-                    throw failure;
+            JSONObject relayJson=access.vault.relay(pin);
+            if(relayJson!=null){
                 tunnel=new RelayLink(relayJson);
-                try{
-                    tunnel.connectJump();
-                    session=configuredSession(client,name,address,password);
-                    session.setSocketFactory(tunnel);
-                    session.connect(12000);
-                    connectedThroughRelay=true;
-                }finally{tunnel.clear();}
+                tunnel.connectJump();
+                session=configuredSession(client,name,address,password);
+                session.setSocketFactory(tunnel);
+                try{session.connect(12000);}finally{tunnel.clear();}
+            }else{
+                session=configuredSession(client,name,address,password);
+                session.connect(12000);
             }
             if(ticket!=access.attempt){session.disconnect();if(tunnel!=null)tunnel.close();return;}
             if(app!=null)access.vault.save(address,name,pin,password,app);
             
             final com.jcraft.jsch.Session live=session;
-            final boolean relayUsed=connectedThroughRelay;
+            final boolean relayUsed=tunnel!=null;
             final RelayLink establishedTunnel=tunnel;
             byte[] profilePassword=app!=null?password.clone():null;
             byte[] secret=enroll?password.clone():null;
@@ -348,6 +348,8 @@ public class Main extends Activity {
                 connectionState(viaRelay?"relayed":"online");scheduleConnection(2500);
                 if(enroll)access.biometric(secret);
                 else if(!access.enabled)access.opened();
+                if(!relayUsed)autoEnrollRelay(live,pin,ticket);
+
             });
         }catch(Exception e){
             if(session!=null)session.disconnect();
@@ -368,6 +370,30 @@ public class Main extends Activity {
                 }
             });
         }finally{Arrays.fill(password,(byte)0);if(app!=null)Arrays.fill(app,(char)0);}
+    }
+    private void autoEnrollRelay(com.jcraft.jsch.Session bootstrap,String pin,int ticket){
+        if(prefs.getBoolean("relayDisabled",false))return;
+        connectionWorker.execute(()->{
+            try{
+                if(ssh!=bootstrap||access.vault.relay(pin)!=null)return;
+                JSONObject route=new JSONObject(remote(bootstrap,new JSONObject().put("action","relay_profile")));
+                if(route.has("error"))return;
+                RelayLink candidate=new RelayLink(route);
+                try{candidate.connectJump();}
+                finally{candidate.close();}
+                runOnUiThread(()->{
+                    if(ticket!=access.attempt||ssh!=bootstrap||prefs.getBoolean("relayDisabled",false))return;
+                    try{
+                        access.vault.storeRelay(pin,route);
+                        if(access.enabled)reconnectNow();
+                        else scheduleConnection(1000);
+                    }catch(Exception error){notice("Не удалось сохранить профиль VPS");}
+                });
+            }catch(Exception ignored){/* The authenticated local connection remains usable. */}
+        });
+    }
+    private void reconnectNow(){
+        dropFedora();connectionState("connecting");scheduleConnection(0);
     }
     private com.jcraft.jsch.Session configuredSession(com.jcraft.jsch.JSch client,String user,String address,byte[] password)
             throws com.jcraft.jsch.JSchException{
@@ -390,8 +416,8 @@ public class Main extends Activity {
     }
     boolean foreground;
     protected void onStart(){super.onStart();foreground=true;}
-    String remote(JSONObject q)throws Exception{
-        com.jcraft.jsch.Session session=ssh;
+    String remote(JSONObject q)throws Exception{return remote(ssh,q);}
+    private String remote(com.jcraft.jsch.Session session,JSONObject q)throws Exception{
         if(session==null||!session.isConnected()){
             if(session!=null)recoverConnection(session);
             return disconnected().toString();
@@ -452,12 +478,16 @@ public class Main extends Activity {
                     String[] enrollment=activeProfile;
                     if(enrollment==null||ssh==null||!ssh.isConnected()||viaRelay)
                         return out.put("error","Для настройки нужен прямой вход по SSH из домашней сети");
-                    JSONObject route=new JSONObject(remote(new JSONObject().put("action","relay_profile")));
+                    JSONObject route=new JSONObject(remote(ssh,new JSONObject().put("action","relay_profile")));
                     if(route.has("error"))return route;
                     RelayLink check=new RelayLink(route);check.clear();
                     access.vault.storeRelay(enrollment[2],route);
+                    prefs.edit().remove("relayDisabled").apply();
+                    runOnUiThread(Main.this::reconnectNow);
                     return out.put("saved",true);
-                case "disableRelay":access.vault.removeRelay();break;
+                case "disableRelay":
+                    prefs.edit().putBoolean("relayDisabled",true).apply();
+                    access.vault.removeRelay();runOnUiThread(Main.this::reconnectNow);break;
                 case "relay_profile":return out.put("error","Настрой туннель через экран настроек");
                 case "cachedIcons":
                     String scope=iconScope;

@@ -89,6 +89,10 @@ final class Access {
         setupForm=add(new LinearLayout(a),0);setupForm.setOrientation(LinearLayout.VERTICAL);
         host=profileField("Адрес ноутбука","host");user=profileField("Имя пользователя","user");
         pin=profileField("Отпечаток ECDSA · SHA256","pin");password=profileField("Пароль SSH",null);
+        host.setEnabled(false);user.setEnabled(false);pin.setEnabled(false);
+        Button importProfile=button("Импорт профиля VPS");
+        stack.removeView(importProfile);setupForm.addView(importProfile,0);
+        importProfile.setOnClickListener(v->a.pickRelayProfile());
         next=button("Продолжить");next.setOnClickListener(v->configNext());
         legacy=add(edit(null),10);legacy.setHint("Пароль My Fedora");
         legacySubmit=button("Войти");legacySubmit.setOnClickListener(v->{
@@ -153,6 +157,7 @@ final class Access {
            !fp.matches("SHA256:[A-Za-z0-9+/]{43}")||password.length()==0){
             error("Проверь адрес, имя, отпечаток SHA256 и пароль SSH.");return;
         }
+        if(vault.relay(fp)==null){error("Сначала импортируй профиль VPS.");return;}
         clearPending();
         pendingProfile=new String[]{addr,name,fp};
         pendingPassword=password.getText().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -233,7 +238,7 @@ final class Access {
         legacySubmit.setVisibility(old?View.VISIBLE:View.GONE);
         back.setVisibility((screen>=2)||(screen==1&&vault.profile()!=null)?View.VISIBLE:View.GONE);
         heading.setText(new String[]{"Введите код-пароль","Фёдор","Создайте код-пароль","Повторите код-пароль","Введите код-пароль"}[screen]);
-        if(screen==1)hint.setText("Настройка SSH");
+        if(screen==1)hint.setText("Подключение через VPS");
         if(screen==4)hint.setText("Подтвердите код, чтобы включить отпечаток.");
         Button right=(Button)keys[11];
         boolean bio=a.prefs.contains("sealed");
@@ -255,7 +260,7 @@ final class Access {
         enabled=false;attempt++;autoPrompted=false;if(signal!=null)signal.cancel();
         a.protectScreen(true);
         a.web.setVisibility(View.INVISIBLE);gate.setVisibility(View.VISIBLE);password.getText().clear();legacy.getText().clear();
-        mode(vault.profile()==null);
+        String[] profile=vault.profile();mode(profile==null||vault.relay(profile[2])==null);
     }
     void start(String addr,String name,String fp,byte[] pass,boolean enroll){
         ++attempt;a.rememberConnection(addr,name,fp,pass);opened();
@@ -291,6 +296,11 @@ final class Access {
             autoPrompted=true;
             biometric(null);
         }
+    }
+    void relayImported(String address,String login,String fingerprint){
+        host.setText(address);user.setText(login);pin.setText(fingerprint);
+        hint.setText("Профиль VPS загружен. Введи пароль Фёдора.");
+        password.requestFocus();
     }
     void setupFailed(String message){show(1);error(message);}
     void opened(){

@@ -122,6 +122,55 @@ public class Main extends Activity {
         if(b==null)throw new IOException();
         return b;
     }
+    void pickRelayProfile(){
+        picking=true;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream"),8);
+    }
+
+    private void readRelayPackage(Uri uri){
+        android.widget.EditText code=new android.widget.EditText(this);
+        code.setSingleLine(true);
+        code.setInputType(129);
+        code.setHint("Код файла привязки");
+        code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Импорт профиля VPS")
+            .setView(code).setNegativeButton("Отмена",null).setPositiveButton("Импорт",(d,w)->{
+                String entered=code.getText().toString().trim();code.getText().clear();
+                unlockWorker.execute(()->importRelayPackage(uri,entered));
+            }).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+
+    private void importRelayPackage(Uri uri,String code){
+        try(InputStream stream=getContentResolver().openInputStream(uri)){
+            if(!code.matches("[0-9a-fA-F]{64}")||stream==null)throw new IOException();
+            byte[] key=new byte[32];
+            for(int i=0;i<key.length;i++)key[i]=(byte)Integer.parseInt(code.substring(i*2,i*2+2),16);
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            byte[] block=new byte[4096];
+            for(int n;(n=stream.read(block))!=-1;){
+                bytes.write(block,0,n);if(bytes.size()>32768)throw new IOException();
+            }
+            byte[] data=bytes.toByteArray();
+            if(data.length<28)throw new IOException();
+            javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            try{cipher.init(javax.crypto.Cipher.DECRYPT_MODE,new javax.crypto.spec.SecretKeySpec(key,"AES"),
+                new javax.crypto.spec.GCMParameterSpec(128,data,0,12));}finally{Arrays.fill(key,(byte)0);}
+            byte[] plain=cipher.doFinal(data,12,data.length-12);
+            JSONObject profile;
+            try{profile=new JSONObject(new String(plain,java.nio.charset.StandardCharsets.UTF_8));}
+            finally{Arrays.fill(plain,(byte)0);}
+            String address=profile.getString("host"),login=profile.getString("fedoraUser"),pin=profile.getString("fedoraPin");
+            if(!login.matches("[a-zA-Z0-9_-]{1,64}")||!pin.matches("SHA256:[A-Za-z0-9+/]{43}"))throw new IOException();
+            RelayLink link=new RelayLink(profile);
+            try{link.connectJump();}finally{link.close();}
+            access.vault.storeRelay(pin,profile);
+            runOnUiThread(()->{if(!isDestroyed()&&!access.enabled)access.relayImported(address,login,pin);});
+        }catch(Exception e){runOnUiThread(()->access.error("Проверь файл привязки, код и доступность VPS."));}
+    }
+
     void importLocal(boolean screenshots,JSONArray path){
         importPath=path;
         picking=true;
@@ -185,6 +234,7 @@ public class Main extends Activity {
         super.onActivityResult(code,result,data);
         picking=false;
         if(result!=RESULT_OK)return;
+        if(code==8&&data!=null){readRelayPackage(data.getData());return;}
         pool.execute(()->{
             try{
                 if(code==6||code==7){
@@ -325,8 +375,7 @@ public class Main extends Activity {
                 session.setSocketFactory(tunnel);
                 try{session.connect(12000);}finally{tunnel.clear();}
             }else{
-                session=configuredSession(client,name,address,password);
-                session.connect(12000);
+                throw new IOException("Нет профиля VPS");
             }
             if(ticket!=access.attempt){session.disconnect();if(tunnel!=null)tunnel.close();return;}
             if(app!=null)access.vault.save(address,name,pin,password,app);
@@ -348,7 +397,7 @@ public class Main extends Activity {
                 connectionState(viaRelay?"relayed":"online");scheduleConnection(2500);
                 if(enroll)access.biometric(secret);
                 else if(!access.enabled)access.opened();
-                if(!relayUsed)autoEnrollRelay(live,pin,ticket);
+
 
             });
         }catch(Exception e){
@@ -370,27 +419,6 @@ public class Main extends Activity {
                 }
             });
         }finally{Arrays.fill(password,(byte)0);if(app!=null)Arrays.fill(app,(char)0);}
-    }
-    private void autoEnrollRelay(com.jcraft.jsch.Session bootstrap,String pin,int ticket){
-        if(prefs.getBoolean("relayDisabled",false))return;
-        connectionWorker.execute(()->{
-            try{
-                if(ssh!=bootstrap||access.vault.relay(pin)!=null)return;
-                JSONObject route=new JSONObject(remote(bootstrap,new JSONObject().put("action","relay_profile")));
-                if(route.has("error"))return;
-                RelayLink candidate=new RelayLink(route);
-                try{candidate.connectJump();}
-                finally{candidate.close();}
-                runOnUiThread(()->{
-                    if(ticket!=access.attempt||ssh!=bootstrap||prefs.getBoolean("relayDisabled",false))return;
-                    try{
-                        access.vault.storeRelay(pin,route);
-                        if(access.enabled)reconnectNow();
-                        else scheduleConnection(1000);
-                    }catch(Exception error){notice("Не удалось сохранить профиль VPS");}
-                });
-            }catch(Exception ignored){/* The authenticated local connection remains usable. */}
-        });
     }
     private void reconnectNow(){
         dropFedora();connectionState("connecting");scheduleConnection(0);
@@ -474,20 +502,6 @@ public class Main extends Activity {
                 case "profile":
                     String[] current=activeProfile;
                     return out.put("bio",prefs.contains("sealed")).put("relay",current!=null&&access.vault.relay(current[2])!=null);
-                case "enableRelay":
-                    String[] enrollment=activeProfile;
-                    if(enrollment==null||ssh==null||!ssh.isConnected()||viaRelay)
-                        return out.put("error","Для настройки нужен прямой вход по SSH из домашней сети");
-                    JSONObject route=new JSONObject(remote(ssh,new JSONObject().put("action","relay_profile")));
-                    if(route.has("error"))return route;
-                    RelayLink check=new RelayLink(route);check.clear();
-                    access.vault.storeRelay(enrollment[2],route);
-                    prefs.edit().remove("relayDisabled").apply();
-                    runOnUiThread(Main.this::reconnectNow);
-                    return out.put("saved",true);
-                case "disableRelay":
-                    prefs.edit().putBoolean("relayDisabled",true).apply();
-                    access.vault.removeRelay();runOnUiThread(Main.this::reconnectNow);break;
                 case "relay_profile":return out.put("error","Настрой туннель через экран настроек");
                 case "cachedIcons":
                     String scope=iconScope;

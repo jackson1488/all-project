@@ -118,9 +118,7 @@ async function settings(){
  item(main,'Фёдор','SSH · порт 22','link');
  btn(main,'Изменить подключение',()=>request('configure'),'wide');
  el('h2',main,'Доступ извне');
- item(main,'Туннель через VPS',p.relay?'Основной маршрут к Фёдору':'Настраивается при первом подключении в домашней сети','link');
- if(p.relay)btn(main,'Отключить туннель',async()=>{await request('disableRelay');go('settings')},'wide');
- else btn(main,'Включить туннель',async()=>{const result=await request('enableRelay');if(result.saved)go('settings')},'wide primary','link');
+ item(main,'Туннель через VPS',p.relay?'Активный профиль':'Требуется привязка','link');
  el('h2',main,'Безопасность');
  item(main,'Биометрия',p.bio?'Включена':'Включи при настройке SSH','shield');
  if(p.bio)btn(main,'Отключить биометрию',()=>confirmAction('Отключить быстрый вход?','При следующем входе потребуется пароль My Fedora.',async()=>{await request('forgetBio');go('settings')}),'wide');
@@ -129,7 +127,7 @@ async function settings(){
  btn(main,'История чатов',()=>go('threads'),'wide','chat');
  btn(main,'Архив сканов',()=>go('archive'),'wide','doc');
  btn(main,'Выйти и заблокировать',()=>request('logout'),'wide stop');
- el('small',main,'My Fedora  ·  0.5.3');
+ el('small',main,'My Fedora  ·  0.5.4');
 }
 async function saveCopy(bucket,data){
  const r=await request('save',{bucket,...data});

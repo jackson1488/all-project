@@ -100,6 +100,20 @@ MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519 = 0x004F,
 
 ---
 
+## Чем реально шифруются данные (AEAD), а не только обмен ключами
+
+ML-KEM/X25519 **не шифрует сообщения напрямую** — это KEM для HPKE/выработки групповых ключей MLS. Симметричное шифрование контента:
+
+| Что | Алгоритм | Где видно |
+|---|---|---|
+| Сообщения/файлы/реакции в MLS-чате (PQ suite `0x004F`) | **AES-128-GCM** (AEAD), ключи из MLS key schedule + per-sender ratchet `SecretTree`; hash SHA-256, подпись Ed25519 | `openmls_traits 0.6.0`: для `0x004F` `HpkeAeadType::AesGcm128`, `HashType::Sha2_256`, `SignatureScheme::ED25519` |
+| Медиа/вложения (web-клиент) | **AES-256-GCM**: 32-байтный `mediaKey`, чанки 64 КиБ (`V=65536`), 16-байтный тег, 12-байтный IV (счётчик + флаг последнего чанка) | JS: `mediaKey must be 32 bytes`, `crypto.subtle.importKey("raw", ..., "AES-GCM", ...)`, `crypto.subtle.encrypt({name:"AES-GCM", iv: ...})` |
+| Звонки | WebRTC **DTLS-SRTP** + LiveKit **FrameCryptor** на **AES-GCM** (`AES/GCM/NoPadding`) для RTP-кадров; `DataPacketCryptor` для data-пакетов | `classes.dex`: `AES/GCM/NoPadding`, `FrameCryptorFactory`, `DataPacketCryptor`; `libjingle_peerconnection_so.so`: `AEAD_AES_128_GCM`, `AEAD_AES_256_GCM`, `SRTP_AEAD_AES_128_GCM`, `SRTP_AEAD_AES_256_GCM` |
+
+**ChaCha20-Poly1305**: в OpenMLS он есть как альтернатива (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` = `0x0003`, `MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44` = `0x0052`), но выбранная Kandai PQ-suite `0x004F` использует именно **AES-128-GCM**, а не ChaCha20. В `libjingle_peerconnection_so.so` ChaCha20 тоже есть только как часть BoringSSL/TLS-стека, не как выбранный шифр FrameCryptor.
+
+---
+
 ## Практическая проверка в рантайме (если нужно подтвердить на своём чате)
 
 - посмотреть `cipher_suites` устройств и группы: `GET /v1/chats/:id/mls` (в ответе `cipher_suites`, `members[].cipher_suites`, `missing[]`);
